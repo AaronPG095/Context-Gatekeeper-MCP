@@ -16,6 +16,11 @@ agent: Codex
 branch: codex/context-efficiency-pilot
 worktree: Context-Gatekeeper-MCP
 startedAt: 2026-11-30
+reviewedBy: Codex
+reviewVerdict: pass
+reviewSession: /root/pilot_review
+baseBranch: main
+reviewFingerprint: b792abf744565e3383f0b986df2b876d782dc868fadeec4da540b5153dc4da79
 ---
 # Gatekeeper Context Efficiency Pilot
 
@@ -42,14 +47,14 @@ Gatekeeper returns less output on noisy workflows while preserving observable ou
 ## Acceptance criteria
 
 - [x] AC1: Direct-shell and Gatekeeper runs use the same commands and revision across representative successful and failed test, build, and diff cases. Record response token counts, command status, wall time, and whether selected omitted lines can be retrieved verbatim. verified: Paired Windows PowerShell and MCP output sizes, statuses, latency and exact recovery recorded in the plan
-- [ ] AC2: Matched, repeated Codex tasks use fixed starting revisions, model, reasoning, compaction settings, router, and other tools. Record task verification, cached and uncached input, output, elapsed time, compactions, and repeat reads or commands.
-- [ ] AC3: Record reproducible measurements and a go/no-go recommendation that distinguishes output compression from end-to-end savings.
+- [x] AC2: Matched, repeated Codex tasks use fixed starting revisions, model, reasoning, compaction settings, router, and other tools. Record task verification, cached and uncached input, output, elapsed time, compactions, and repeat reads or commands. verified: Verified eight exact answers and recorded runtime, cached and total input, output and recovery calls
+- [x] AC3: Record reproducible measurements and a go/no-go recommendation that distinguishes output compression from end-to-end savings. verified: Plan records reproducible commands and distinguishes tool-response reduction from paired Codex outcomes
 
 ## Steps
 
 - [x] Select representative repo commands and synthetic failure evidence, then capture paired shell and live MCP results, including precise artifact retrieval (AC1). verified: Live MCP stdio preserved all four exit codes and recovered the omitted diagnostic verbatim
-- [ ] Run matched Codex tasks in alternating order and record local token usage, recovery calls, and verification results (AC2).
-- [ ] Record the findings and what remains uncertain. Recommend adoption only where the evidence supports it (AC3).
+- [x] Run matched Codex tasks in alternating order and record local token usage, recovery calls, and verification results (AC2). verified: Eight package-context CLI trials passed in counterbalanced order and recorded tool calls plus CLI usage
+- [x] Record the findings and what remains uncertain. Recommend adoption only where the evidence supports it (AC3). verified: Recorded individual trial results, cache variation and no-go recommendation for automatic routing
 
 ## Findings & Recommendation
 
@@ -68,11 +73,24 @@ The synthetic Node fixture emitted `Build step N scanning module N bytes=192` fo
 
 ### Codex tasks and decision
 
-The matched trial used fresh ephemeral Codex CLI 0.172.0 sessions, GPT-6.2 Sol at medium reasoning, and the same Codex settings, router, and enabled tools in all attempts. It compared the synthetic failure above and `git --no-pager diff aa7a151 ba5cae5 -- package.json package-lock.json` in raw, Gatekeeper, Gatekeeper, raw order for each task. The diagnostic task required exit 1 and the exact diagnostic line. The diff task required the Vitest dependency range and resolved lockfile version. All eight attempts failed to produce a valid comparison. The nested CLI's normal shell tool could not start the Windows runtime, and the initial noninteractive approval policy prevented the Gatekeeper calls from running. The usage from these attempts counts tool failures and is excluded from any savings comparison.
+Initial nested trials were invalid. The normal shell could not reach the Windows provisioning service, and the initial noninteractive approval policy prevented Gatekeeper calls. The Windows elevated sandbox reported ready when the CLI was started under the installed Codex desktop package identity, using Microsoft's `Invoke-CommandInDesktopPackage` with `-PreventBreakaway`. Both CLI binaries passed the managed shell probe there. The plain nested CLI still failed, so all paired trials used the same verified package launch. The repair attempt did not change machine settings.
 
-With `--approve-for-me`, a read-only Git probe confirmed that Gatekeeper could run while the CLI's normal shell still returned `app runtime provisioning service is unavailable; refusing helper fallback`. A real Codex Gatekeeper-only diagnostic then passed. `run_compact` returned exit 1 with the diagnostic omitted, Codex recovered the exact line with one `fetch_chunk` call, and it reported both correctly. The completed turn recorded 147,599 input tokens, including 132,736 cached, and 233 output tokens. This is one verification run without a working raw-shell counterpart. It does not estimate comparative savings.
+Each trial started a fresh session using npm Codex CLI 0.172.0, `codex exec --ephemeral --json --approve-for-me -m gpt-6.2-sol -c model_reasoning_effort=medium -`, with the same router, tools, and compaction settings. The raw arm used the normal shell once with a generous output limit. The Gatekeeper arm used `run_compact` with `delta: false` and used `fetch_chunk` if needed. The diagnostic task required exit 1 and the exact line from the fixture above. The diff task ran `git --no-pager diff aa7a151 ba5cae5 -- package.json package-lock.json` and required the new range `^5.1.2` and resolved version `5.1.2`. Rows are in execution order. CLI turn totals include cached input. Elapsed time covers the whole CLI invocation.
 
-**Interim recommendation.** Use targeted Gatekeeper reads for clearly verbose operations and preserve exact retrieval. Keep short output on its existing path when practical. Hold any wider rollout, shell interception, or compaction setting change until the paired raw and Gatekeeper trials can run on the same verified Codex host.
+| Task | Arm | Input | Cached input | Output | Elapsed |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Diagnostic | Raw | 61,261 | 44,544 | 91 | 19.74 s |
+| Diagnostic | Gatekeeper | 118,351 | 103,680 | 218 | 24.82 s |
+| Diagnostic | Gatekeeper | 147,724 | 118,400 | 220 | 27.41 s |
+| Diagnostic | Raw | 61,252 | 44,544 | 96 | 17.85 s |
+| Diff | Gatekeeper | 148,144 | 132,736 | 252 | 23.65 s |
+| Diff | Raw | 74,681 | 44,544 | 111 | 17.94 s |
+| Diff | Raw | 74,658 | 15,488 | 106 | 14.80 s |
+| Diff | Gatekeeper | 118,726 | 103,680 | 203 | 22.03 s |
+
+All eight answers passed. Every raw run used one shell call. Every Gatekeeper run used one command call and one recovery call. No commands were rerun, and no compaction events appeared in the CLI JSON output. Gatekeeper took about 39% longer on both tasks and raised total input. Mean uncached input rose from 16.7k to 22.0k on the diagnostic and fell from 44.7k to 15.2k on the diff. Provider cache conditions varied despite fresh sessions and counterbalanced arm order. Two repetitions per arm establish neither a billing estimate nor a general effect on full coding tasks. Both tasks deliberately needed exact evidence, and neither tested longer histories or commands whose compact answer was sufficient by itself.
+
+**Recommendation.** Keep Gatekeeper available for clearly verbose operations with recoverable output. The paired results do not support automatic routing of exact-evidence tasks. Prioritize returning the requested exact evidence in the first response, then rerun paired trials that cover both summary-sufficient and retrieval-heavy work. Evaluate Codex history compaction independently on longer tasks.
 
 ## Risks
 
@@ -91,3 +109,5 @@ Aaron approved the research-backed proposal with “Agreed.” The approved dire
 <!-- One line per session/review, added with `ticket.mjs log` or `ticket.mjs review` -->
 - 2026-11-30 13:07 UTC, Codex (handoff): Done: Committed blueprint and plan, verified raw-shell vs MCP outputs and exit codes on four cases, and verified exact diagnostic recovery in a live Codex Gatekeeper turn; Next: Verify the normal shell tool on a supported Codex host, then repeat both matched arms before deciding whether to roll out changes; Open: The nested Windows Codex CLI shell cannot start its app runtime provisioning service. AC2 and the final recommendation remain open.; Tree: 1 dirty file(s)
 - 2026-11-30 13:10 UTC, Codex (handoff): Done: Retested shell startup under managed Codex permissions. The default sandbox still reports runtime provisioning unavailable, and OpenAI's one-command MXC probe reports native MXC unavailable on this executor.; Next: Verify git rev-parse --short HEAD through the normal shell in a fresh desktop Codex chat, then run both matched arms if shell startup succeeds.; Open: The nested Windows CLI has no working native shell. Waiting for an independent desktop shell check before running more model trials.; Tree: clean
+- 2026-11-30 17:59 UTC, Codex (handoff): Done: Verified managed CLI execution under the registered desktop package and completed all eight paired trials. Recorded the measurements and no-go for automatic routing.; Next: Complete independent review and repository close-out, then use the blueprint for a separate compaction trial on longer Codex tasks.; Open: The unwrapped nested CLI still cannot reach the provisioning service; all valid trials ran in the verified package context.; Tree: 1 dirty file(s)
+- 2026-11-30 18:00 UTC, Codex (review: pass): Eight paired trials and exact diagnostic recovery are accurately documented. The results support the scoped no-go on automatic routing, and all 28 tests pass. [reviewer: /root/pilot_review]
