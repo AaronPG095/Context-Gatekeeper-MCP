@@ -1,7 +1,7 @@
 ---
 title: Plan - Spike: Gatekeeper Context Efficiency Pilot
 ticket: local://CGK:CGK-Plan-Gatekeeper-Context-Efficiency-Pilot-2026-11
-status: planned
+status: in-progress
 priority: 
 state: 
 due: 
@@ -13,6 +13,9 @@ dependsOn:
 blueprint: docs/architecture/CGK-Blueprint-Context-Efficiency-Pilot.md
 devTicketKey: CGK:CGK-Plan-Gatekeeper-Context-Efficiency-Pilot-2026-11
 agent: Codex
+branch: codex/context-efficiency-pilot
+worktree: Context-Gatekeeper-MCP
+startedAt: 2026-11-30
 ---
 # Gatekeeper Context Efficiency Pilot
 
@@ -38,19 +41,38 @@ Gatekeeper returns less output on noisy workflows while preserving observable ou
 
 ## Acceptance criteria
 
-- [ ] AC1: Direct-shell and Gatekeeper runs use the same commands and revision across representative successful and failed test, build, and diff cases. Record response token counts, command status, wall time, and whether selected omitted lines can be retrieved verbatim.
+- [x] AC1: Direct-shell and Gatekeeper runs use the same commands and revision across representative successful and failed test, build, and diff cases. Record response token counts, command status, wall time, and whether selected omitted lines can be retrieved verbatim. verified: Paired Windows PowerShell and MCP output sizes, statuses, latency and exact recovery recorded in the plan
 - [ ] AC2: Matched, repeated Codex tasks use fixed starting revisions, model, reasoning, compaction settings, router, and other tools. Record task verification, cached and uncached input, output, elapsed time, compactions, and repeat reads or commands.
 - [ ] AC3: Record reproducible measurements and a go/no-go recommendation that distinguishes output compression from end-to-end savings.
 
 ## Steps
 
-- [ ] Select representative repo commands and synthetic failure evidence, then capture paired shell and live MCP results, including precise artifact retrieval (AC1).
+- [x] Select representative repo commands and synthetic failure evidence, then capture paired shell and live MCP results, including precise artifact retrieval (AC1). verified: Live MCP stdio preserved all four exit codes and recovered the omitted diagnostic verbatim
 - [ ] Run matched Codex tasks in alternating order and record local token usage, recovery calls, and verification results (AC2).
 - [ ] Record the findings and what remains uncertain. Recommend adoption only where the evidence supports it (AC3).
 
 ## Findings & Recommendation
 
-Pending pilot runs.
+### Tool responses
+
+Windows PowerShell, Context Gatekeeper 0.5.0, application revision `ba5cae5`. Each command ran directly through the shell runner and over live MCP stdio with `delta: false`. Token counts use `o200k_base` and include the MCP result header. Wall times are single observations, with raw first, so they are not latency estimates.
+
+| Command | Exit (both) | Raw tokens | MCP tokens | Wall time raw / MCP |
+| --- | ---: | ---: | ---: | ---: |
+| `npm.cmd test` | 0 | 342 | 361 | 22.81 s / 17.47 s |
+| `node node_modules/typescript/bin/tsc --noEmit --listFiles` | 0 | 8,637 | 43 | 4.15 s / 2.97 s |
+| `git --no-pager diff ba5cae5 640a31f` | 0 | 1,664 | 371 | 0.42 s / 0.47 s |
+| Synthetic failed check, 240 output lines and one error | 1 | 2,891 | 311 | 0.48 s / 0.46 s |
+
+The synthetic Node fixture emitted `Build step N scanning module N bytes=192` for lines 1 through 240, with line 113 replaced by `PILOTDIAGNOSTIC checksum=ember-cobalt-417 phase=verify`. It wrote `Build failed: invariant violated` to stderr and returned exit 1. The marker was omitted from the initial MCP result and recovered verbatim in a 37-token `fetch_chunk` response. An unchanged rerun was 44 tokens with delta enabled. The compact test invocation and the diff both used the generic rule. For this already-short test run, the MCP response added 19 tokens.
+
+### Codex tasks and decision
+
+The matched trial used fresh ephemeral Codex CLI 0.172.0 sessions, GPT-6.2 Sol at medium reasoning, and the same Codex settings, router, and enabled tools in all attempts. It compared the synthetic failure above and `git --no-pager diff aa7a151 ba5cae5 -- package.json package-lock.json` in raw, Gatekeeper, Gatekeeper, raw order for each task. The diagnostic task required exit 1 and the exact diagnostic line. The diff task required the Vitest dependency range and resolved lockfile version. All eight attempts failed to produce a valid comparison. The nested CLI's normal shell tool could not start the Windows runtime, and the initial noninteractive approval policy prevented the Gatekeeper calls from running. The usage from these attempts counts tool failures and is excluded from any savings comparison.
+
+With `--approve-for-me`, a read-only Git probe confirmed that Gatekeeper could run while the CLI's normal shell still returned `app runtime provisioning service is unavailable; refusing helper fallback`. A real Codex Gatekeeper-only diagnostic then passed. `run_compact` returned exit 1 with the diagnostic omitted, Codex recovered the exact line with one `fetch_chunk` call, and it reported both correctly. The completed turn recorded 147,599 input tokens, including 132,736 cached, and 233 output tokens. This is one verification run without a working raw-shell counterpart. It does not estimate comparative savings.
+
+**Interim recommendation.** Use targeted Gatekeeper reads for clearly verbose operations and preserve exact retrieval. Keep short output on its existing path when practical. Hold any wider rollout, shell interception, or compaction setting change until the paired raw and Gatekeeper trials can run on the same verified Codex host.
 
 ## Risks
 
@@ -67,3 +89,4 @@ Aaron approved the research-backed proposal with “Agreed.” The approved dire
 ## Progress log
 
 <!-- One line per session/review, added with `ticket.mjs log` or `ticket.mjs review` -->
+- 2026-11-30 13:07 UTC, Codex (handoff): Done: Committed blueprint and plan, verified raw-shell vs MCP outputs and exit codes on four cases, and verified exact diagnostic recovery in a live Codex Gatekeeper turn; Next: Verify the normal shell tool on a supported Codex host, then repeat both matched arms before deciding whether to roll out changes; Open: The nested Windows Codex CLI shell cannot start its app runtime provisioning service. AC2 and the final recommendation remain open.; Tree: 1 dirty file(s)
