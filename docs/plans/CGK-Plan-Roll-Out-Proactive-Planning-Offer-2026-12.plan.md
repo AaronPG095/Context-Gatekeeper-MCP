@@ -1,7 +1,7 @@
 ---
 title: Plan - Feature: Roll Out Proactive Planning Offer
 ticket: local://CGK:CGK-Plan-Roll-Out-Proactive-Planning-Offer-2026-12
-status: in-progress
+status: shipped
 priority: 
 state: 
 due: 
@@ -19,6 +19,7 @@ reviewVerdict: pass
 reviewSession: 01a2329e-a789-79d0-852c-2a08bd212fd9
 baseBranch: main
 reviewFingerprint: 4ca4fb3dc7f5506af765738f91623da0dd40bbd2559b8318ff4256a2acffdbb5
+pr: https://github.com/AaronPG095/Context-Gatekeeper-MCP/pull/18
 ---
 
 # Roll Out Proactive Planning Offer
