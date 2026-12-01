@@ -1,7 +1,7 @@
 ---
 title: Plan - Spike: Codex Compaction Checkpoint Pilot
 ticket: local://CGK:CGK-Plan-Codex-Compaction-Checkpoint-Pilot-2026-12
-status: in-progress
+status: shipped
 priority: 
 state: 
 due: 
@@ -22,6 +22,7 @@ reviewSession: ollama-gemma3-4b-2026-12-01T17:04:14.221103Z
 reviewModel: gemma3:4b
 baseBranch: main
 reviewFingerprint: 4721136961a074679180ac0e4169d603ce01823c2dbdfdbdedc595461cb240d9
+pr: https://github.com/AaronPG095/Context-Gatekeeper-MCP/pull/17
 ---
 # Codex Compaction Checkpoint Pilot
 
