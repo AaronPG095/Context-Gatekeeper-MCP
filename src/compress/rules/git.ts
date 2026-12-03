@@ -3,6 +3,8 @@ import type { OutputLine } from '../../store/artifacts.js';
 const LOCKFILE_RE = /(?:^|\/)(?:package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|poetry\.lock)$/i;
 const MAX_INLINE_HUNK_LINES = 30;
 const MAX_TOTAL_INLINE_DIFF_LINES = 80;
+const MAX_TOTAL_INLINE_DIFF_CHARS = 2_400;
+const MAX_INLINE_LINE_CHARS = 200;
 
 /**
  * Compresses `git diff`, `git status`, and `git log` outputs.
@@ -86,22 +88,30 @@ function compressGitDiff(lines: OutputLine[], exitCode: number): string {
   ];
 
   let inlineUsed = 0;
+  let inlineCharsUsed = 0;
 
   for (const f of files) {
     const stats = `+${f.added}/-${f.deleted} (L${f.startLine}-L${f.endLine})`;
+    const formattedLines = f.bodyLines.map((b) =>
+      b.length > MAX_INLINE_LINE_CHARS ? `${b.slice(0, MAX_INLINE_LINE_CHARS - 3)}...` : b,
+    );
+    const fileChars = formattedLines.reduce((sum, b) => sum + b.length + 5, 0);
+
     if (f.isLockfile) {
       out.push(`  ${f.file} ${stats} [lockfile collapsed]`);
     } else if (
       f.bodyLines.length > MAX_INLINE_HUNK_LINES ||
-      inlineUsed + f.bodyLines.length > MAX_TOTAL_INLINE_DIFF_LINES
+      inlineUsed + f.bodyLines.length > MAX_TOTAL_INLINE_DIFF_LINES ||
+      inlineCharsUsed + fileChars > MAX_TOTAL_INLINE_DIFF_CHARS
     ) {
       out.push(`  ${f.file} ${stats} [large diff collapsed; use fetch_chunk]`);
     } else {
       out.push(`  ${f.file} ${stats}`);
-      for (const b of f.bodyLines) {
+      for (const b of formattedLines) {
         out.push(`    ${b}`);
       }
       inlineUsed += f.bodyLines.length;
+      inlineCharsUsed += fileChars;
     }
   }
 

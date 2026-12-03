@@ -2,6 +2,8 @@ import type { OutputLine } from '../../store/artifacts.js';
 
 const ERROR_LINE_RE = /\b(?:error|fatal|exception|failed|panic|traceback|unhandled)\b/i;
 const PROGRESS_NOISE_RE = /^(?:\s*(?:\d+%|\[\s*[#=>.\s]+\s*\]|downloading|resolving|fetching)\b.*|[\\|/\-]\s*)$/i;
+const GH_ACTIONS_PREFIX_RE =
+  /^[^\t\n]+\t[^\t\n]+\t\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s?/;
 
 function tryFoldJsonArray(lines: OutputLine[], exitCode: number): string | null {
   const joined = lines.map((l) => l.text).join('\n').trim();
@@ -40,10 +42,15 @@ export function compressGeneric(lines: OutputLine[], exitCode: number): string {
 
   const deduped: Array<{ lineNo: number; text: string; count: number }> = [];
   const errorLines: string[] = [];
+  const stripGhPrefix =
+    lines.filter((l) => GH_ACTIONS_PREFIX_RE.test(l.text)).length >= 3;
 
   for (let i = 0; i < lines.length; i += 1) {
     const lineNo = i + 1;
-    const text = lines[i].text.trimEnd();
+    let text = lines[i].text.trimEnd();
+    if (stripGhPrefix) {
+      text = text.replace(GH_ACTIONS_PREFIX_RE, '');
+    }
     if (!text.trim()) continue;
 
     const isError = ERROR_LINE_RE.test(text);

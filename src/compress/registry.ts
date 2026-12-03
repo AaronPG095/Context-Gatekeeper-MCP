@@ -3,6 +3,8 @@ import { compressDotnet } from './rules/dotnet.js';
 import { compressEslint } from './rules/eslint.js';
 import { compressGeneric } from './rules/generic.js';
 import { compressGit } from './rules/git.js';
+import { compressGo } from './rules/go.js';
+import { compressNodeTest } from './rules/node-test.js';
 import { compressPytest } from './rules/pytest.js';
 import { compressTsc } from './rules/tsc.js';
 import { compressVitest } from './rules/vitest.js';
@@ -10,6 +12,8 @@ import { compressVitest } from './rules/vitest.js';
 export type CompressorRuleName =
   | 'dotnet'
   | 'vitest'
+  | 'node-test'
+  | 'go'
   | 'git'
   | 'tsc'
   | 'eslint'
@@ -94,6 +98,12 @@ function matchSegmentRule(segment: string): Exclude<CompressorRuleName, 'generic
   if (/\b(?:vitest|(?:npm|pnpm)(?:\.cmd)?\s+(?:test|run\s+test))\b/.test(lower)) {
     return 'vitest';
   }
+  if (/\bnode(?:\.exe)?\b[^\n]*\s--test\b/.test(lower)) {
+    return 'node-test';
+  }
+  if (/\bgo(?:\.exe)?\s+(?:test|vet|build)\b/.test(lower)) {
+    return 'go';
+  }
   if (GIT_PREFIX_RE.test(lower)) {
     return 'git';
   }
@@ -146,6 +156,12 @@ export function compressOutput(
       break;
     case 'vitest':
       result = { rule, summary: compressVitest(lines, exitCode) };
+      break;
+    case 'node-test':
+      result = { rule, summary: compressNodeTest(lines, exitCode) };
+      break;
+    case 'go':
+      result = { rule, summary: compressGo(lines, exitCode) };
       break;
     case 'git':
       result = { rule, summary: compressGit(command, lines, exitCode) };

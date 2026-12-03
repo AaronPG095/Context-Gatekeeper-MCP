@@ -175,4 +175,74 @@ describe('compressOutput', () => {
     expect(gitStatus.rule).toBe('git');
     expect(gitStatus.summary).toBe('On branch main\nnothing to commit, working tree clean');
   });
+
+  it('compresses node --test TAP output, go test output, git diff char cap, and gh run view logs', () => {
+    const tapRes = compressOutput(
+      'node --test scripts/ticket.test.mjs',
+      [
+        { stream: 'stdout', text: 'TAP version 13' },
+        { stream: 'stdout', text: 'ok 1 - passing test one' },
+        { stream: 'stdout', text: '  ---' },
+        { stream: 'stdout', text: '  duration_ms: 12.4' },
+        { stream: 'stdout', text: '  ...' },
+        { stream: 'stdout', text: 'not ok 2 - failing test two' },
+        { stream: 'stdout', text: '  ---' },
+        { stream: 'stdout', text: '  error: expected 1 to equal 2' },
+        { stream: 'stdout', text: '  ...' },
+        { stream: 'stdout', text: '# tests 2' },
+        { stream: 'stdout', text: '# pass 1' },
+        { stream: 'stdout', text: '# fail 1' },
+      ],
+      1,
+    );
+    expect(tapRes.rule).toBe('node-test');
+    expect(tapRes.summary).toContain('not ok 2 - failing test two');
+    expect(tapRes.summary).toContain('error: expected 1 to equal 2');
+    expect(tapRes.summary).toContain('# fail 1');
+    expect(tapRes.summary).not.toContain('passing test one');
+
+    const goRes = compressOutput(
+      'go test -v ./...',
+      [
+        { stream: 'stdout', text: '=== RUN   TestOk' },
+        { stream: 'stdout', text: '--- PASS: TestOk (0.00s)' },
+        { stream: 'stdout', text: '=== RUN   TestBroken' },
+        { stream: 'stdout', text: '    auth_test.go:42: expected 200, got 401' },
+        { stream: 'stdout', text: '--- FAIL: TestBroken (0.01s)' },
+        { stream: 'stdout', text: 'FAIL\texample.com/pkg\t0.021s' },
+        { stream: 'stdout', text: 'ok  \texample.com/okpkg\t0.010s' },
+      ],
+      1,
+    );
+    expect(goRes.rule).toBe('go');
+    expect(goRes.summary).toContain('auth_test.go:42: expected 200, got 401');
+    expect(goRes.summary).toContain('--- FAIL: TestBroken');
+    expect(goRes.summary).not.toContain('--- PASS: TestOk');
+
+    const longLine = 'x'.repeat(260);
+    const bigDiffLines: Array<{ stream: 'stdout'; text: string }> = [];
+    for (let f = 1; f <= 4; f += 1) {
+      bigDiffLines.push({ stream: 'stdout', text: `diff --git a/src/d${f}.ts b/src/d${f}.ts` });
+      bigDiffLines.push({ stream: 'stdout', text: '@@ -1,5 +1,5 @@' });
+      for (let k = 1; k <= 5; k += 1) {
+        bigDiffLines.push({ stream: 'stdout', text: `+const s${f}_${k} = "${longLine}";` });
+      }
+    }
+    const diffRes = compressOutput('git diff main...HEAD', bigDiffLines, 0);
+    expect(diffRes.rule).toBe('git');
+    expect(diffRes.summary).toContain('...');
+    expect(diffRes.summary).toContain('[large diff collapsed; use fetch_chunk]');
+
+    const ghRes = compressOutput(
+      'gh run view 123 --log',
+      [
+        { stream: 'stdout', text: 'build\tRun tests\t2026-12-03T08:00:01.1234567Z step 1' },
+        { stream: 'stdout', text: 'build\tRun tests\t2026-12-03T08:00:02.1234567Z step 2' },
+        { stream: 'stdout', text: 'build\tRun tests\t2026-12-03T08:00:03.1234567Z step 3' },
+      ],
+      0,
+    );
+    expect(ghRes.rule).toBe('generic');
+    expect(ghRes.summary).toBe('step 1\nstep 2\nstep 3');
+  });
 });
