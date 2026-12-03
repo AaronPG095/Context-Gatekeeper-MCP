@@ -1,0 +1,61 @@
+---
+title: Plan - Feature: v0.8 Smart AST Navigation and Broader Coverage
+ticket: local://CGK:CGK-Plan-v0-8-Smart-AST-Navigation-and-Broader-Coverage-2026-12
+status: in-progress
+priority: 
+state: 
+due: 
+appetite: M
+version: 
+impact: 
+dependsOn: 
+devTicketKey: CGK:CGK-Plan-v0-8-Smart-AST-Navigation-and-Broader-Coverage-2026-12
+agent: Codex
+branch: feat/v0-8-smart-ast-and-coverage
+worktree: Context-Gatekeeper-MCP
+startedAt: 2026-12-03
+---
+# v0.8 Smart AST Navigation and Broader Coverage
+
+## Summary
+
+Implement Milestone 2 (`v0.8.0`) from `docs/ROADMAP.md`: (1) git-recency + `inbound_refs` hybrid ranking in `repo_map`, (2) Go & Rust WASM grammars (`tree-sitter-go.wasm`, `tree-sitter-rust.wasm`) plus lightweight non-WASM outlining for PowerShell (`.ps1`, `.psm1`) and XAML (`.xaml`), and (3) `docstring` indexing in `symbols` / `symbols_fts` so `repo_map(query)` matches doc comments and intent.
+
+## Context
+
+- `node_modules/tree-sitter-wasms/out/` bundles `tree-sitter-go.wasm` and `tree-sitter-rust.wasm`, while `tree-sitter-powershell.wasm` is absent, so PowerShell and XAML use lightweight zero-dep extractors alongside `extractMarkdown`.
+- `src/store/db.ts` uses external-content `symbols_fts` (`content='symbols'`); migrating existing DBs requires `ALTER TABLE symbols ADD COLUMN docstring TEXT NOT NULL DEFAULT ''`, recreating `symbols_fts` + triggers if `docstring` is missing from `symbols_fts`, and running `INSERT INTO symbols_fts(symbols_fts) VALUES('rebuild');`.
+
+## Open questions
+
+None
+
+## Acceptance criteria
+
+- [ ] AC1: `repoMap()` (`src/tools/repo-map.ts`) and `src/server.ts` blend `inbound_refs` with git recency (`git log -n 20 --name-only --format=`, fail-safe on non-git dirs) when `filtered.length > limit`.
+- [ ] AC2: `src/ast/parser.ts`, `src/ast/extract.ts`, and `src/ast/indexer.ts` support Go (`.go`), Rust (`.rs`), PowerShell (`.ps1`/`.psm1`), and XAML (`.xaml` `x:Class`/`x:Name`/`Name`/event handlers) with zero new npm dependencies.
+- [ ] AC3: `src/store/db.ts` and `src/store/symbols.ts` add `docstring` to `symbols` and `symbols_fts` (with safe migration/rebuild for existing DBs), and `src/ast/extract.ts` indexes leading doc comments so `repo_map(query)` matches docstrings.
+- [ ] AC4: Tests in `test/ast.test.ts` and `test/nav-tools.test.ts` cover AC1–AC3; `npm run typecheck`, `npm run build`, `npm test`, and `npm run bench` pass; `package.json`, `src/server.ts`, and `docs/ROADMAP.md` are updated to `0.8.0`.
+
+## Steps
+
+- [ ] Add `docstring` column + `symbols_fts` migration/rebuild in `src/store/db.ts` and update `src/store/symbols.ts` (`SymbolInput`, `SymbolRecord`, `upsertFileIndex`, `searchSymbols`). (AC3)
+- [ ] Add Go, Rust, PowerShell, and XAML support + leading doc-comment extraction in `src/ast/parser.ts`, `src/ast/extract.ts`, and `src/ast/indexer.ts`. (AC2, AC3)
+- [ ] Add git-recency + `inbound_refs` hybrid ranking in `src/tools/repo-map.ts` and `src/server.ts`, and bump `package.json`/`src/server.ts`/`docs/ROADMAP.md` to `0.8.0`. (AC1, AC4)
+- [ ] Add tests in `test/ast.test.ts` and `test/nav-tools.test.ts`, run `typecheck`, `build`, `npm test`, and `npm run bench`, and commit. (AC1, AC2, AC3, AC4)
+
+## Risks
+
+Adding `docstring` to an existing `symbols_fts` table via `CREATE VIRTUAL TABLE IF NOT EXISTS` would leave old DBs without the `docstring` FTS column; mitigated by checking `PRAGMA table_info(symbols_fts)` (or `symbols` migration) and recreating `symbols_fts` + triggers + `'rebuild'`.
+
+## Out of scope
+
+Milestone 1 Slice 3 re-measurement and Milestone 3 (`PreToolUse` hooks, `stats --suggestions`, `npm publish`).
+
+## Notes
+
+User approved ("Plan approved.").
+
+## Progress log
+
+<!-- One line per session/review, added with `ticket.mjs log` or `ticket.mjs review` -->
