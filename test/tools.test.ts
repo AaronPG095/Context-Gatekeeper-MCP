@@ -99,4 +99,21 @@ describe('runCompact + fetchChunk integration', () => {
     expect(s2.is_delta).toBe(true);
     expect(s2.summary).toContain(`[delta vs ${s1.artifact_id}] No change`);
   });
+
+  it('inlines matching FTS5 lines in the first response when query is provided', async () => {
+    const db = openDatabase(':memory:');
+    dbs.push(db);
+    const store = new ArtifactStore(db);
+
+    const cmd =
+      'node -e "for (let i = 1; i <= 240; i++) console.log(i === 113 ? \'PILOTDIAGNOSTIC checksum=ember-cobalt-417\' : \'Build step \' + i)"';
+    const first = await runCompact(store, { command: cmd, query: 'PILOTDIAGNOSTIC' });
+    expect(first.summary).toContain('[matches query="PILOTDIAGNOSTIC"');
+    expect(first.summary).toContain('*L113: PILOTDIAGNOSTIC checksum=ember-cobalt-417');
+
+    // Repeat run with query still returns inline matches rather than suppressing via delta.
+    const second = await runCompact(store, { command: cmd, query: 'PILOTDIAGNOSTIC' });
+    expect(second.is_delta).toBeUndefined();
+    expect(second.summary).toContain('*L113: PILOTDIAGNOSTIC checksum=ember-cobalt-417');
+  });
 });

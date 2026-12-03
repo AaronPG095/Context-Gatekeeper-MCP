@@ -83,21 +83,24 @@ function stripQuotedArgs(segment: string): string {
   return segment.replace(/"(?:\\.|`.|[^"])*"|'[^']*'/g, '""');
 }
 
+const GIT_PREFIX_RE =
+  /\bgit(?:\.exe)?(?:\s+(?:--no-pager|-c\s+\S+|-C\s+\S+|--git-dir(?:=\S+|\s+\S+)|--work-tree(?:=\S+|\s+\S+)))*\s+(?:diff|status|log)\b/;
+
 function matchSegmentRule(segment: string): Exclude<CompressorRuleName, 'generic'> | null {
   const lower = stripQuotedArgs(segment).trim().toLowerCase();
   if (/\bdotnet\s+(?:build|test|restore|publish)\b/.test(lower)) {
     return 'dotnet';
   }
-  if (/\b(?:vitest|npm\s+test|npm\s+run\s+test|pnpm\s+test)\b/.test(lower)) {
+  if (/\b(?:vitest|(?:npm|pnpm)(?:\.cmd)?\s+(?:test|run\s+test))\b/.test(lower)) {
     return 'vitest';
   }
-  if (/\bgit\s+(?:diff|status|log)\b/.test(lower)) {
+  if (GIT_PREFIX_RE.test(lower)) {
     return 'git';
   }
-  if (/\b(?:tsc|npm\s+run\s+typecheck)\b/.test(lower)) {
+  if (/\b(?:tsc|(?:npm|pnpm)(?:\.cmd)?\s+run\s+typecheck|node(?:\.exe)?\s+\S*typescript[/\\]bin[/\\]tsc)\b/.test(lower)) {
     return 'tsc';
   }
-  if (/\b(?:eslint|biome|npm\s+run\s+lint)\b/.test(lower)) {
+  if (/\b(?:eslint|biome|(?:npm|pnpm)(?:\.cmd)?\s+run\s+lint)\b/.test(lower)) {
     return 'eslint';
   }
   if (/\bpytest\b/.test(lower)) {
@@ -136,20 +139,40 @@ export function compressOutput(
   exitCode: number,
 ): CompressedOutput {
   const rule = selectRule(command);
+  let result: CompressedOutput;
   switch (rule) {
     case 'dotnet':
-      return { rule, summary: compressDotnet(lines, exitCode) };
+      result = { rule, summary: compressDotnet(lines, exitCode) };
+      break;
     case 'vitest':
-      return { rule, summary: compressVitest(lines, exitCode) };
+      result = { rule, summary: compressVitest(lines, exitCode) };
+      break;
     case 'git':
-      return { rule, summary: compressGit(command, lines, exitCode) };
+      result = { rule, summary: compressGit(command, lines, exitCode) };
+      break;
     case 'tsc':
-      return { rule, summary: compressTsc(lines, exitCode) };
+      result = { rule, summary: compressTsc(lines, exitCode) };
+      break;
     case 'eslint':
-      return { rule, summary: compressEslint(lines, exitCode) };
+      result = { rule, summary: compressEslint(lines, exitCode) };
+      break;
     case 'pytest':
-      return { rule, summary: compressPytest(lines, exitCode) };
+      result = { rule, summary: compressPytest(lines, exitCode) };
+      break;
     case 'generic':
-      return { rule, summary: compressGeneric(lines, exitCode) };
+      result = { rule, summary: compressGeneric(lines, exitCode) };
+      break;
   }
+
+  if (exitCode === 0) {
+    const rawNonEmpty = lines.map((l) => l.text.trimEnd()).filter((t) => t.trim().length > 0);
+    if (rawNonEmpty.length > 0 && rawNonEmpty.length <= 25) {
+      const rawClean = rawNonEmpty.join('\n');
+      if (rawClean.length <= 1_500 && result.summary.length > rawClean.length) {
+        return { rule: result.rule, summary: rawClean };
+      }
+    }
+  }
+
+  return result;
 }
