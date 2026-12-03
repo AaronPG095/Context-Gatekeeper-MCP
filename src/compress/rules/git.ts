@@ -16,10 +16,10 @@ export function compressGit(
   exitCode: number,
 ): string {
   const lower = command.toLowerCase();
-  if (/\bgit\s+status\b/.test(lower)) {
+  if (/\bgit(?:\.exe)?(?:\s+(?:--no-pager|-c\s+\S+|-C\s+\S+|--git-dir(?:=\S+|\s+\S+)|--work-tree(?:=\S+|\s+\S+)))*\s+status\b/.test(lower)) {
     return compressGitStatus(lines, exitCode);
   }
-  if (/\bgit\s+log\b/.test(lower)) {
+  if (/\bgit(?:\.exe)?(?:\s+(?:--no-pager|-c\s+\S+|-C\s+\S+|--git-dir(?:=\S+|\s+\S+)|--work-tree(?:=\S+|\s+\S+)))*\s+log\b/.test(lower)) {
     return compressGitLog(lines, exitCode);
   }
   return compressGitDiff(lines, exitCode);

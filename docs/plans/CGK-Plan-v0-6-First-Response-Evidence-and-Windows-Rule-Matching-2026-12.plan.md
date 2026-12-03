@@ -31,17 +31,17 @@ None
 
 ## Acceptance criteria
 
-- [ ] AC1: `runCompact()` (`src/tools/run-compact.ts`) and MCP `run_compact` (`src/server.ts`) accept optional `query?: string` (inlining top FTS5 matches via `fetchChunk` in the first response and bypassing delta suppression when `query` is set), while keeping MCP `tools/list` schema `< 900` `o200k_base` tokens.
-- [ ] AC2: `selectRule()` (`src/compress/registry.ts`) and `compressGit()` (`src/compress/rules/git.ts`) match Windows/Codex invocations including `npm.cmd test`, `pnpm.cmd test`, `npm.cmd run typecheck|lint`, `node .../typescript/bin/tsc`, and `git` with leading global flags (`--no-pager`, `-C <dir>`, `-c k=v`).
-- [ ] AC3: `compressOutput()` (`src/compress/registry.ts`) never inflates clean short outputs (`exitCode === 0`, `<= 25` non-empty lines, `<= 1,500` chars): if `compressed.summary.length > rawClean.length`, it returns `rawClean`.
-- [ ] AC4: Tests in `test/compress.test.ts` and `test/tools.test.ts` cover AC1–AC3; `npm run typecheck`, `npm run build`, `npm test`, and `npm run bench` all pass; `package.json`, `src/server.ts`, `README.md`, and `docs/ROADMAP.md` are updated for `v0.6.0`.
+- [x] AC1: `runCompact()` (`src/tools/run-compact.ts`) and MCP `run_compact` (`src/server.ts`) accept optional `query?: string` (inlining top FTS5 matches via `fetchChunk` in the first response and bypassing delta suppression when `query` is set), while keeping MCP `tools/list` schema `< 900` `o200k_base` tokens. verified: Verified in test/tools.test.ts (first-response query inlining + repeat-run bypass) and test/mcp-server.test.ts (< 900 schema tokens)
+- [x] AC2: `selectRule()` (`src/compress/registry.ts`) and `compressGit()` (`src/compress/rules/git.ts`) match Windows/Codex invocations including `npm.cmd test`, `pnpm.cmd test`, `npm.cmd run typecheck|lint`, `node .../typescript/bin/tsc`, and `git` with leading global flags (`--no-pager`, `-C <dir>`, `-c k=v`). verified: Verified in test/compress.test.ts (npm.cmd, pnpm.cmd, node tsc, git --no-pager / -C / .exe)
+- [x] AC3: `compressOutput()` (`src/compress/registry.ts`) never inflates clean short outputs (`exitCode === 0`, `<= 25` non-empty lines, `<= 1,500` chars): if `compressed.summary.length > rawClean.length`, it returns `rawClean`. verified: Verified in test/compress.test.ts (git --no-pager status returns uninflated rawClean)
+- [x] AC4: Tests in `test/compress.test.ts` and `test/tools.test.ts` cover AC1–AC3; `npm run typecheck`, `npm run build`, `npm test`, and `npm run bench` all pass; `package.json`, `src/server.ts`, `README.md`, and `docs/ROADMAP.md` are updated for `v0.6.0`. verified: npm run typecheck, npm run build, npm test (7/7 files, 30/30 tests), and npm run bench (96.7% / 89.1%) all passed
 
 ## Steps
 
-- [ ] Add `query` / `contextLines` support to `src/tools/run-compact.ts` and `query` to `run_compact` in `src/server.ts` (version `0.6.0`). (AC1)
-- [ ] Update `matchSegmentRule()` and add the `exitCode === 0` non-inflation guard in `src/compress/registry.ts`, plus global-flag support in `src/compress/rules/git.ts`. (AC2, AC3)
-- [ ] Update `package.json`, `README.md`, and `docs/ROADMAP.md` for `v0.6.0`. (AC4)
-- [ ] Add tests in `test/compress.test.ts` and `test/tools.test.ts`; run `typecheck`, `build`, `npm test`, `npm run bench`, `adw pack`, independent review, and ship `v0.6.0`. (AC1, AC2, AC3, AC4)
+- [x] Add `query` / `contextLines` support to `src/tools/run-compact.ts` and `query` to `run_compact` in `src/server.ts` (version `0.6.0`). (AC1) verified: Added query/contextLines to runCompact() and query to MCP run_compact (v0.6.0)
+- [x] Update `matchSegmentRule()` and add the `exitCode === 0` non-inflation guard in `src/compress/registry.ts`, plus global-flag support in `src/compress/rules/git.ts`. (AC2, AC3) verified: Updated selectRule(), compressOutput() non-inflation guard, and compressGit()
+- [x] Update `package.json`, `README.md`, and `docs/ROADMAP.md` for `v0.6.0`. (AC4) verified: Updated package.json, README.md, and docs/ROADMAP.md for v0.6.0
+- [x] Add tests in `test/compress.test.ts` and `test/tools.test.ts`; run `typecheck`, `build`, `npm test`, `npm run bench`, `adw pack`, independent review, and ship `v0.6.0`. (AC1, AC2, AC3, AC4) verified: Added tests in test/compress.test.ts and test/tools.test.ts; 30/30 tests and bench passed
 
 ## Risks
 

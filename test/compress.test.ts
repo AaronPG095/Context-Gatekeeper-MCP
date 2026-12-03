@@ -159,4 +159,20 @@ describe('compressOutput', () => {
     expect(res.summary).toContain('src/f6.ts +20/-0');
     expect(res.summary).toContain('[large diff collapsed; use fetch_chunk]');
   });
+
+  it('matches Windows npm.cmd, node tsc, and git global-flag invocations without inflating short exit=0 outputs', () => {
+    expect(selectRule('npm.cmd test')).toBe('vitest');
+    expect(selectRule('pnpm.cmd run test')).toBe('vitest');
+    expect(selectRule('node node_modules/typescript/bin/tsc --noEmit --listFiles')).toBe('tsc');
+    expect(selectRule('git --no-pager -C C:\\repo diff ba5cae5 640a31f')).toBe('git');
+    expect(selectRule('git.exe --no-pager status')).toBe('git');
+
+    const shortClean = [
+      { stream: 'stdout' as const, text: 'On branch main' },
+      { stream: 'stdout' as const, text: 'nothing to commit, working tree clean' },
+    ];
+    const gitStatus = compressOutput('git --no-pager status', shortClean, 0);
+    expect(gitStatus.rule).toBe('git');
+    expect(gitStatus.summary).toBe('On branch main\nnothing to commit, working tree clean');
+  });
 });

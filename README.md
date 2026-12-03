@@ -11,7 +11,7 @@ A local-first **MCP server + CLI proxy** for coding agents (**Claude Code**, **O
 
 | Tool | Purpose | Key Inputs |
 | :--- | :--- | :--- |
-| `run_compact` | Execute command, strip ANSI/noise, index raw output in SQLite FTS5, return compact summary (or delta on repeat runs) + `artifact_id` | `command`, `cwd?`, `timeout_ms?`, `delta?` |
+| `run_compact` | Execute command, strip ANSI/noise, index raw output in SQLite FTS5, return compact summary (or delta on repeat runs, optionally with inline `query` matches) + `artifact_id` | `command`, `cwd?`, `timeout_ms?`, `delta?`, `query?` |
 | `fetch_chunk` | Retrieve exact matching lines/stack traces from `artifact_id` via FTS5 search or line range (capped at 120 lines by default) | `artifact_id`, `query?`, `line_range?`, `context_lines?`, `max_lines?` |
 | `repo_map` | Compact structural overview of indexed files & exported symbols (ranked by inbound refs) or FTS5 symbol search via `query` | `path?`, `depth?`, `limit?`, `query?`, `root?` |
 | `symbol_outline` | Classes, interfaces, functions, methods, Markdown headings, and `L<start>-L<end>` ranges (no bodies) | `file`, `root?` |

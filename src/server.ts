@@ -146,7 +146,7 @@ export function createGatekeeperServer(
 
   const server = new McpServer({
     name: 'context-gatekeeper-mcp',
-    version: '0.5.0',
+    version: '0.6.0',
   });
 
   server.registerTool(
@@ -158,9 +158,10 @@ export function createGatekeeperServer(
         cwd: z.string().optional(),
         timeout_ms: z.number().int().positive().optional(),
         delta: z.boolean().optional(),
+        query: z.string().optional(),
       },
     },
-    async ({ command, cwd, timeout_ms, delta }) => {
+    async ({ command, cwd, timeout_ms, delta, query }) => {
       const started = Date.now();
       const ws = getWorkspace(cwd);
       const res = await runCompact(ws.artifactStore, {
@@ -168,6 +169,7 @@ export function createGatekeeperServer(
         cwd: ws.rootDir,
         timeoutMs: timeout_ms,
         delta,
+        query,
       });
       artifactOwners.set(res.artifact_id, ws);
       const text = `artifact_id=${res.artifact_id} exit=${res.exit_code} rule=${res.rule} lines=${res.raw_lines}->${res.summary_lines}\n${res.summary}`;

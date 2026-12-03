@@ -1,12 +1,15 @@
 import { compressOutput, type CompressorRuleName } from '../compress/registry.js';
 import { runCommand } from '../compress/runner.js';
 import type { ArtifactRecord, ArtifactStore } from '../store/artifacts.js';
+import { fetchChunk } from './fetch-chunk.js';
 
 export interface RunCompactInput {
   command: string;
   cwd?: string;
   timeoutMs?: number;
   delta?: boolean;
+  query?: string;
+  contextLines?: number;
 }
 
 export interface RunCompactResult {
@@ -106,7 +109,8 @@ export async function runCompact(
   });
 
   const compressed = compressOutput(input.command, result.lines, result.exitCode);
-  const useDelta = input.delta !== false;
+  const focusQuery = input.query?.trim();
+  const useDelta = input.delta !== false && !focusQuery;
   const prev = useDelta
     ? store.getLatestArtifactForCommand(result.command, result.cwd)
     : undefined;
@@ -123,7 +127,16 @@ export async function runCompact(
   const deltaSummary = prev
     ? computeDeltaSummary(prev, compressed.summary, record.exit_code, record.raw_lines)
     : null;
-  const finalSummary = deltaSummary ?? compressed.summary;
+  let finalSummary = deltaSummary ?? compressed.summary;
+  if (focusQuery) {
+    const chunk = fetchChunk(store, {
+      artifact_id: record.id,
+      query: focusQuery,
+      context_lines: input.contextLines ?? 1,
+      limit: 25,
+    });
+    finalSummary = `${finalSummary}\n[matches query="${focusQuery}" (${chunk.returned_lines}/${chunk.total_lines})]\n${chunk.content}`;
+  }
   const summaryLines = finalSummary ? finalSummary.split('\n').length : 0;
 
   return {
