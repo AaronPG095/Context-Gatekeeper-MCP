@@ -14,15 +14,22 @@ Prioritized token-efficiency improvements beyond **v0.1.1**.
 
 ---
 
-## Remaining / Future Candidates
+## Next 3 Milestones (`v0.7.0` – `v1.0.0`)
 
-1. **Pre-Tool Hook Interception (`PreToolUse`)**
-   - Route raw shell `dotnet` / `vitest` / `git diff` commands through `context-gatekeeper-mcp run` automatically in client hooks so verbose output never leaks into context.
-2. **Git-Recency Ranking in `repo_map`**
-   - Blend `inbound_refs` with `git log -n 20` recency so actively edited files surface first.
-3. **Additional Grammars & Compressors (Zero New Native Deps)**
-   - Grammars already bundled in `tree-sitter-wasms`: **PowerShell**, **Go**, **Rust**.
-   - Compressors: `cargo test`, `docker build`.
+### Milestone 1 (`v0.7.0`) — Real-Workload Compressor Polish & Slice 3 Re-Measurement
+- **Dedicated `node --test` (TAP) & `go test` / `go vet` rules:** Fold passing subtests/packages while surfacing failures and totals.
+- **Tighter `git diff` inline char cap (`2,400` chars) & `gh run view --log` timestamp stripping:** Curb the heaviest real-world calls without losing diagnostics.
+- **Codex Blueprint Slice 3 re-measurement:** Re-run paired Codex trials on `v0.6.0`/`v0.7.0` using `run_compact(..., query)` across summary-sufficient and exact-evidence tasks.
+
+### Milestone 2 (`v0.8.0`) — Smarter AST Navigation & Broader Coverage
+- **Git-recency + `inbound_refs` ranking in `repo_map`:** Blend `inbound_refs` with `git log -n 20` so actively edited files surface first.
+- **Additional zero-native-dep grammars:** PowerShell, Go, and Rust (`tree-sitter-wasms`), plus lightweight XAML element/handler outlining for WinUI repos.
+- **Docstring/comment indexing in `symbols_fts`:** Enable intent-based `repo_map(query)` lookups.
+
+### Milestone 3 (`v0.9.0` / `v1.0.0`) — Selective Hooks, Self-Auditing Stats & npm Release
+- **Selective opt-in `PreToolUse` hook:** Auto-route *only* proven summary-sufficient commands (`dotnet`, `vitest`, `tsc`, `pytest`), respecting Slice 1's no-go on blind interception.
+- **Actionable `stats --suggestions` & CI benchmark check:** Surface top `generic` fallbacks and guard against token regressions.
+- **Public `v1.0.0` npm release:** Publish `context-gatekeeper-mcp` for zero-clone `npx -y context-gatekeeper-mcp` usage.
 
 ---
 
