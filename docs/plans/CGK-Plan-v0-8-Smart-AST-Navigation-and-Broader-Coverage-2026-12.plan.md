@@ -32,17 +32,17 @@ None
 
 ## Acceptance criteria
 
-- [ ] AC1: `repoMap()` (`src/tools/repo-map.ts`) and `src/server.ts` blend `inbound_refs` with git recency (`git log -n 20 --name-only --format=`, fail-safe on non-git dirs) when `filtered.length > limit`.
-- [ ] AC2: `src/ast/parser.ts`, `src/ast/extract.ts`, and `src/ast/indexer.ts` support Go (`.go`), Rust (`.rs`), PowerShell (`.ps1`/`.psm1`), and XAML (`.xaml` `x:Class`/`x:Name`/`Name`/event handlers) with zero new npm dependencies.
-- [ ] AC3: `src/store/db.ts` and `src/store/symbols.ts` add `docstring` to `symbols` and `symbols_fts` (with safe migration/rebuild for existing DBs), and `src/ast/extract.ts` indexes leading doc comments so `repo_map(query)` matches docstrings.
-- [ ] AC4: Tests in `test/ast.test.ts` and `test/nav-tools.test.ts` cover AC1–AC3; `npm run typecheck`, `npm run build`, `npm test`, and `npm run bench` pass; `package.json`, `src/server.ts`, and `docs/ROADMAP.md` are updated to `0.8.0`.
+- [x] AC1: `repoMap()` (`src/tools/repo-map.ts`) and `src/server.ts` blend `inbound_refs` with git recency (`git log -n 20 --name-only --format=`, fail-safe on non-git dirs) when `filtered.length > limit`. verified: nav-tools tests cover recent edits, strong inbound refs, no-git fallback and the limit
+- [x] AC2: `src/ast/parser.ts`, `src/ast/extract.ts`, and `src/ast/indexer.ts` support Go (`.go`), Rust (`.rs`), PowerShell (`.ps1`/`.psm1`), and XAML (`.xaml` `x:Class`/`x:Name`/`Name`/event handlers) with zero new npm dependencies. verified: ast tests index Go, Rust, PowerShell and XAML with existing dependencies
+- [x] AC3: `src/store/db.ts` and `src/store/symbols.ts` add `docstring` to `symbols` and `symbols_fts` (with safe migration/rebuild for existing DBs), and `src/ast/extract.ts` indexes leading doc comments so `repo_map(query)` matches docstrings. verified: store and navigation tests verify v0.7 FTS migration, unchanged-file backfill and docstring search
+- [x] AC4: Tests in `test/ast.test.ts` and `test/nav-tools.test.ts` cover AC1–AC3; `npm run typecheck`, `npm run build`, `npm test`, and `npm run bench` pass; `package.json`, `src/server.ts`, and `docs/ROADMAP.md` are updated to `0.8.0`. verified: 0.8.0 version verified; typecheck, build, 34 tests and both benchmark sections passed
 
 ## Steps
 
-- [ ] Add `docstring` column + `symbols_fts` migration/rebuild in `src/store/db.ts` and update `src/store/symbols.ts` (`SymbolInput`, `SymbolRecord`, `upsertFileIndex`, `searchSymbols`). (AC3)
-- [ ] Add Go, Rust, PowerShell, and XAML support + leading doc-comment extraction in `src/ast/parser.ts`, `src/ast/extract.ts`, and `src/ast/indexer.ts`. (AC2, AC3)
-- [ ] Add git-recency + `inbound_refs` hybrid ranking in `src/tools/repo-map.ts` and `src/server.ts`, and bump `package.json`/`src/server.ts`/`docs/ROADMAP.md` to `0.8.0`. (AC1, AC4)
-- [ ] Add tests in `test/ast.test.ts` and `test/nav-tools.test.ts`, run `typecheck`, `build`, `npm test`, and `npm run bench`, and commit. (AC1, AC2, AC3, AC4)
+- [x] Add `docstring` column + `symbols_fts` migration/rebuild in `src/store/db.ts` and update `src/store/symbols.ts` (`SymbolInput`, `SymbolRecord`, `upsertFileIndex`, `searchSymbols`). (AC3)
+- [x] Add Go, Rust, PowerShell, and XAML support + leading doc-comment extraction in `src/ast/parser.ts`, `src/ast/extract.ts`, and `src/ast/indexer.ts`. (AC2, AC3)
+- [x] Add git-recency + `inbound_refs` hybrid ranking in `src/tools/repo-map.ts` and `src/server.ts`, and bump `package.json`/`src/server.ts`/`docs/ROADMAP.md` to `0.8.0`. (AC1, AC4)
+- [x] Add tests in `test/ast.test.ts` and `test/nav-tools.test.ts`, run `typecheck`, `build`, `npm test`, and `npm run bench`, and commit. (AC1, AC2, AC3, AC4)
 
 ## Risks
 

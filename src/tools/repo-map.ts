@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { normalizeRelPath, type SymbolStore } from '../store/symbols.js';
 
 export interface RepoMapInput {
@@ -6,6 +7,21 @@ export interface RepoMapInput {
   limit?: number;
   query?: string;
   maxSymbolsPerFile?: number;
+  rootDir?: string;
+}
+
+function getRecentlyChangedFiles(rootDir: string | undefined): Set<string> {
+  if (!rootDir) return new Set();
+  try {
+    const output = execFileSync(
+      'git',
+      ['log', '-n', '20', '--name-only', '--format=', '-z', '--relative'],
+      { cwd: rootDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 },
+    );
+    return new Set(output.split('\0').filter(Boolean));
+  } catch {
+    return new Set();
+  }
 }
 
 export interface RepoMapResult {
@@ -72,9 +88,15 @@ export function repoMap(
   let selected = filtered;
   let omittedCount = 0;
   if (filtered.length > limit) {
+    const recent = getRecentlyChangedFiles(input.rootDir);
+    // Recent changes count like two inbound references. Keep the existing
+    // ordering as the tie-breaker, including when git history is unavailable.
+    const score = (entry: (typeof filtered)[number]) =>
+      entry.inbound_refs + (recent.has(entry.rel_path) ? 2 : 0);
     selected = [...filtered]
       .sort(
         (a, b) =>
+          score(b) - score(a) ||
           b.inbound_refs - a.inbound_refs ||
           b.line_count - a.line_count ||
           a.rel_path.localeCompare(b.rel_path),

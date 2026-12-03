@@ -4,7 +4,7 @@ Prioritized token-efficiency improvements beyond **v0.1.1**.
 
 ---
 
-## Shipped (`v0.2.0` – `v0.7.0`)
+## Implemented (`v0.2.0` – `v0.8.0`)
 
 - **v0.2.0:** Delta-only re-runs (`run_compact` `delta`), batched `read_symbol` (`symbols[]`), `inbound_refs`-ranked `repo_map` (`limit`), Python & Markdown indexing.
 - **v0.3.0 / v0.3.1:** 1-hop dependency context (`include_deps`), `symbols_fts` search (`repo_map(query)`), `tsc` / `eslint` / `biome` / `pytest` compressors, JSON array folding.
@@ -12,18 +12,14 @@ Prioritized token-efficiency improvements beyond **v0.1.1**.
 - **v0.5.0:** Workspace-attributed `run_compact` & `fetch_chunk` telemetry, `EBUSY`-safe `stats --prune`, zero-bloat short-output pass-through in `generic`, quote- & chain-aware `selectRule()`, `fetch_chunk` `max_lines` safety cap (`120`), and multi-file `git diff` inline budget (`80` lines).
 - **v0.6.0:** First-response exact-evidence retrieval (`run_compact` `query`), Windows/Codex `selectRule()` & `compressGit()` matching (`npm.cmd test`, `node .../tsc`, `git --no-pager` / `-C` / `-c`), and zero-inflation guard on clean short `exitCode === 0` outputs.
 - **v0.7.0:** Dedicated `node --test` (TAP) and `go test`/`go vet`/`go build` rules, `git diff` `2,400`-char inline budget + `200`-char line cap, and GitHub Actions timestamp-prefix stripping in `generic`.
+- **v0.8.0:** Git recency and inbound-reference ranking for truncated `repo_map` results, Go and Rust WASM indexing, lightweight PowerShell and XAML outlines, and docstring search via `repo_map(query)`.
 
 ---
 
-## Next 3 Milestones (`v0.7.0` – `v1.0.0`)
+## Remaining Milestones
 
 ### Milestone 1 (`v0.7.x`) — Codex Blueprint Slice 3 Re-Measurement
 - **Codex Blueprint Slice 3 re-measurement:** Re-run paired Codex trials on `v0.7.0` using `run_compact(..., query)` across summary-sufficient and exact-evidence tasks.
-
-### Milestone 2 (`v0.8.0`) — Smarter AST Navigation & Broader Coverage
-- **Git-recency + `inbound_refs` ranking in `repo_map`:** Blend `inbound_refs` with `git log -n 20` so actively edited files surface first.
-- **Additional zero-native-dep grammars:** PowerShell, Go, and Rust (`tree-sitter-wasms`), plus lightweight XAML element/handler outlining for WinUI repos.
-- **Docstring/comment indexing in `symbols_fts`:** Enable intent-based `repo_map(query)` lookups.
 
 ### Milestone 3 (`v0.9.0` / `v1.0.0`) — Selective Hooks, Self-Auditing Stats & npm Release
 - **Selective opt-in `PreToolUse` hook:** Auto-route *only* proven summary-sufficient commands (`dotnet`, `vitest`, `tsc`, `pytest`), respecting Slice 1's no-go on blind interception.

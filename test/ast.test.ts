@@ -89,6 +89,63 @@ describe('indexWorkspace (web-tree-sitter WASM + incremental SQLite)', () => {
     expect(store.listFilePaths()).toEqual(['src/auth.ts']);
   });
 
+  it('indexes Go, Rust, PowerShell, and XAML with source ranges and docs', async () => {
+    const { dir, store } = makeWorkspace();
+    const fixtures = {
+      'render.go': [
+        'package view', '// View renders the waterfront.', 'type View[T any] struct {}',
+        '// Render refreshes the terrain.', 'func (v *View[T]) Render() { pkg.DrawScene() }',
+        'const Width, Height = 1, 2',
+      ],
+      'render.rs': [
+        '/// Surface renderer for topography.', '#[derive(Debug)]', 'pub struct Surface;',
+        'impl Surface {', '    /// Repaints the surface.', '    pub fn render(&self) { self.draw_scene(); }',
+        '}',
+      ],
+      'render.ps1': [
+        '$fixture = @"', 'function Fake-HereString {}', '"@', 'Invoke-Scene',
+      ],
+      'scene.psm1': [
+        '<#', '.SYNOPSIS', 'Composes the panorama.', '#>',
+        'function Invoke-Scene($options = @{ Scale = 1 }) {', '    Write-Output "}"',
+        '    if ($true) { Write-Output "{" }', '}',
+      ],
+      'scene.xaml': [
+        '<Page x:Class="Views.Scene">', '  <!-- Main viewport -->',
+        '  <Button x:Name="RefreshButton"', '          Click="RefreshScene" Content=">">',
+        '    <TextBlock Name="Caption" />', '  </Button>', '</Page>',
+      ],
+    };
+    for (const [file, lines] of Object.entries(fixtures)) {
+      writeFileSync(join(dir, file), lines.join('\r\n'));
+    }
+
+    expect(await indexWorkspace(store, dir)).toMatchObject({ indexed: 5 });
+    expect(store.getFileSymbols('render.go')).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'View', docstring: 'View renders the waterfront.' }),
+      expect.objectContaining({ qualified_name: 'View.Render', is_exported: 1, start_line: 5 }),
+      expect.objectContaining({ name: 'Height', kind: 'const' }),
+    ]));
+    expect(store.getFileSymbols('render.rs')).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'Surface', docstring: 'Surface renderer for topography.' }),
+      expect.objectContaining({ qualified_name: 'Surface.render', kind: 'method', docstring: 'Repaints the surface.' }),
+    ]));
+    expect(store.getFileSymbols('render.ps1')).toHaveLength(0);
+    expect(store.getFileSymbols('scene.psm1')).toEqual([
+      expect.objectContaining({ name: 'Invoke-Scene', docstring: expect.stringContaining('panorama'), start_line: 5, end_line: 8 }),
+    ]);
+    expect(store.getFileSymbols('scene.xaml')).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'Views.Scene', kind: 'class', start_line: 1, end_line: 7 }),
+      expect.objectContaining({ name: 'RefreshButton', kind: 'element', docstring: 'Main viewport', start_line: 3, end_line: 6 }),
+      expect.objectContaining({ name: 'Caption', kind: 'element', start_line: 5, end_line: 5 }),
+      expect.objectContaining({ name: 'RefreshScene', kind: 'event', start_line: 4 }),
+    ]));
+    for (const [symbol, file] of [['DrawScene', 'render.go'], ['draw_scene', 'render.rs'], ['RefreshScene', 'scene.xaml']]) {
+      expect(findReferences(store, { symbol }).content).toContain(file);
+    }
+    expect(await indexWorkspace(store, dir)).toMatchObject({ indexed: 0, skipped: 5 });
+  });
+
   it('indexes Python (.py) via WASM and Markdown (.md) heading sections', async () => {
     const { dir, store } = makeWorkspace();
     writeFileSync(
@@ -96,6 +153,7 @@ describe('indexWorkspace (web-tree-sitter WASM + incremental SQLite)', () => {
       [
         'class JobRunner:',
         '    def run_job(self, name: str) -> str:',
+        '        """Normalizes the payload."""',
         '        return name.upper()',
         '',
         'def main():',
@@ -122,12 +180,15 @@ describe('indexWorkspace (web-tree-sitter WASM + incremental SQLite)', () => {
     const pyOutline = symbolOutline(store, { file: 'worker.py' });
     expect(pyOutline.content).toContain('JobRunner.run_job');
     expect(pyOutline.content).toContain('function] main');
+    expect(store.getFileSymbols('worker.py')).toContainEqual(
+      expect.objectContaining({ qualified_name: 'JobRunner.run_job', docstring: 'Normalizes the payload.' }),
+    );
 
     const pyBody = readSymbol(store, { rootDir: dir, file: 'worker.py', symbol: 'JobRunner.run_job' });
     expect(pyBody.content).toContain('return name.upper()');
 
     const pyRefs = findReferences(store, { symbol: 'JobRunner' });
-    expect(pyRefs.content).toContain('worker.py:L6');
+    expect(pyRefs.content).toContain('worker.py:L7');
 
     const mdOutline = symbolOutline(store, { file: 'GUIDE.md' });
     expect(mdOutline.content).toContain('L1-L7 [exported section] Overview');
