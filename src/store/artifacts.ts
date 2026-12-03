@@ -48,12 +48,12 @@ export interface SearchLinesOptions {
  * by quoting each whitespace-separated token so punctuation like `:` or `-`
  * does not trigger FTS5 syntax errors.
  */
-export function buildSafeFtsQuery(rawQuery: string): string {
+export function buildSafeFtsQuery(rawQuery: string, prefix = false): string {
   const tokens = rawQuery
     .trim()
     .split(/\s+/)
     .filter(Boolean)
-    .map((t) => `"${t.replace(/"/g, '""')}"`);
+    .map((t) => `"${t.replace(/"/g, '""')}"${prefix ? '*' : ''}`);
   return tokens.join(' ');
 }
 

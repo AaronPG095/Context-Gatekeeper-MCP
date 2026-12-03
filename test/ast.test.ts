@@ -112,7 +112,8 @@ describe('indexWorkspace (web-tree-sitter WASM + incremental SQLite)', () => {
       ],
       'scene.xaml': [
         '<Page x:Class="Views.Scene">', '  <!-- Main viewport -->',
-        '  <Button x:Name="RefreshButton"', '          Click="RefreshScene" Content=">">',
+        '  <Button x:Name="RefreshButton"',
+        '          Click="RefreshScene" PreviewMouseDown="PrepareRefresh" Content=">">',
         '    <TextBlock Name="Caption" />', '  </Button>', '</Page>',
       ],
     };
@@ -139,6 +140,7 @@ describe('indexWorkspace (web-tree-sitter WASM + incremental SQLite)', () => {
       expect.objectContaining({ name: 'RefreshButton', kind: 'element', docstring: 'Main viewport', start_line: 3, end_line: 6 }),
       expect.objectContaining({ name: 'Caption', kind: 'element', start_line: 5, end_line: 5 }),
       expect.objectContaining({ name: 'RefreshScene', kind: 'event', start_line: 4 }),
+      expect.objectContaining({ name: 'PrepareRefresh', kind: 'event', start_line: 4 }),
     ]));
     for (const [symbol, file] of [['DrawScene', 'render.go'], ['draw_scene', 'render.rs'], ['RefreshScene', 'scene.xaml']]) {
       expect(findReferences(store, { symbol }).content).toContain(file);

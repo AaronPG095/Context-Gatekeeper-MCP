@@ -35,6 +35,8 @@ describe('Navigation tools (repoMap, symbolOutline, readSymbol, findReferences)'
     writeFileSync(join(workspace, 'z-récént.ts'), [
       '/** A hydrological overview. */', 'export function recent() {}',
       '// This detached comment mentions sedimentation.', '', 'export const other = () => {};', '',
+      '/** Studies hydrology. */', 'export function climate() {}',
+      'export function hydrology() {}',
     ].join('\n'));
     await indexWorkspace(store, workspace);
 
@@ -50,6 +52,9 @@ describe('Navigation tools (repoMap, symbolOutline, readSymbol, findReferences)'
     expect(repoMap(store, input).content).toMatch(/^z-récént\.ts/);
     expect(repoMap(store, { rootDir: workspace, limit: 3 }).content).toMatch(/^a-stable\.ts/);
     expect(repoMap(store, { ...input, query: 'hydrological' }).content).toContain('z-récént.ts:L2');
+    const mixedHits = repoMap(store, { ...input, limit: 10, query: 'hydrology' });
+    expect(mixedHits.content).toContain('[function] climate');
+    expect(mixedHits.content).toContain('[function] hydrology');
     expect(repoMap(store, { ...input, query: 'sedimentation' }).files_count).toBe(0);
 
     writeFileSync(join(workspace, 'extra.ts'), 'stable();\nstable();\n');

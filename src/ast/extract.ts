@@ -769,7 +769,8 @@ export function extractXaml(source: string): ExtractedFileAst {
       const name = doubleQuoted ?? singleQuoted;
       const isClass = key === 'x:Class';
       const isElement = key === 'x:Name' || key === 'Name';
-      const isHandler = XAML_EVENTS.has(key.split('.').at(-1)!) && /^[\w]+$/.test(name);
+      const event = key.split('.').at(-1)!.replace(/^Preview/, '');
+      const isHandler = XAML_EVENTS.has(event) && /^\w+$/.test(name);
       if (!name || (!isClass && !isElement && !isHandler)) continue;
       const position = locate(token.index + 1 + tag.length + attr.index);
       const symbol: SymbolInput = {

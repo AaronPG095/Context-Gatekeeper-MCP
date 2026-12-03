@@ -333,6 +333,9 @@ export class SymbolStore {
     const ftsQuery = buildSafeFtsQuery(trimmed);
 
     if (ftsQuery) {
+      // The symbol tokenizer preserves dots for qualified names. Prefix
+      // matching in prose also finds a word followed by sentence punctuation.
+      const docstringQuery = buildSafeFtsQuery(trimmed, true);
       try {
         const rows = this.db
           .prepare(
@@ -344,7 +347,7 @@ export class SymbolStore {
              ORDER BY s.is_exported DESC, f.rel_path ASC, s.start_line ASC
              LIMIT ?`,
           )
-          .all(ftsQuery, max) as unknown as SymbolSearchHit[];
+          .all(`${ftsQuery} OR docstring : (${docstringQuery})`, max) as unknown as SymbolSearchHit[];
         if (rows.length > 0) return rows;
       } catch {
         // Fall back to LIKE below.
