@@ -1,7 +1,7 @@
 ---
 title: Plan - Feature: v0.8 Smart AST Navigation and Broader Coverage
 ticket: local://CGK:CGK-Plan-v0-8-Smart-AST-Navigation-and-Broader-Coverage-2026-12
-status: in-progress
+status: shipped
 priority: 
 state: 
 due: 
@@ -19,6 +19,7 @@ reviewVerdict: pass
 reviewSession: e1bfae16-2978-4215-bde9-5af0a63a4303
 baseBranch: main
 reviewFingerprint: 782116bbcc252b6d52b74ae777bf5d124bee2d8ee7cf55578de91c11b6e6ed46
+pr: https://github.com/AaronPG095/Context-Gatekeeper-MCP/pull/23
 ---
 # v0.8 Smart AST Navigation and Broader Coverage
 
