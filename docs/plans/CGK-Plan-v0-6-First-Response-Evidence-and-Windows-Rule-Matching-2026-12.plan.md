@@ -1,7 +1,7 @@
 ---
 title: Plan - Feature: v0.6 First-Response Evidence and Windows Rule Matching
 ticket: local://CGK:CGK-Plan-v0-6-First-Response-Evidence-and-Windows-Rule-Matching-2026-12
-status: in-progress
+status: shipped
 priority: 
 state: 
 due: 
@@ -19,6 +19,7 @@ reviewVerdict: pass
 reviewSession: 5aeb8bd1-5064-47e7-977e-529344855f7c
 baseBranch: main
 reviewFingerprint: 12cdaa5efd75ddd6f4fe262542771604ccad809620526ae1ffdbdf126a0a791b
+pr: https://github.com/AaronPG095/Context-Gatekeeper-MCP/pull/19
 ---
 # v0.6 First-Response Evidence and Windows Rule Matching
 
