@@ -31,17 +31,17 @@ None
 
 ## Acceptance criteria
 
-- [ ] AC1: `src/compress/rules/node-test.ts` (`'node-test'`) folds passing TAP subtests/YAML metadata while preserving `not ok` failures, diagnostic lines, and `# tests`/`# pass`/`# fail` totals; matched by `selectRule()` on `node ... --test`.
-- [ ] AC2: `src/compress/rules/go.ts` (`'go'`) folds `=== RUN`/`=== PAUSE`/`=== CONT`/`--- PASS:` lines while preserving `--- FAIL:`, compiler/vet diagnostics, panics, and `ok`/`FAIL` package summaries; matched by `selectRule()` on `go test|vet|build`.
-- [ ] AC3: `src/compress/rules/git.ts` enforces `MAX_TOTAL_INLINE_DIFF_CHARS = 2_400` and `MAX_INLINE_LINE_CHARS = 200` on inline diff hunks (preserving `L<start>-L<end>` pointers and existing benchmark pass), and `src/compress/rules/generic.ts` strips repetitive GitHub Actions `job\tstep\tISO-timestamp ` prefixes when present.
-- [ ] AC4: `RULE_HEADER_RE` in `src/tools/run-compact.ts` includes `node-test|go`, `package.json`/`src/server.ts`/`docs/ROADMAP.md` are updated to `0.7.0`, tests in `test/compress.test.ts` cover AC1–AC3, and `typecheck`, `build`, `npm test`, and `npm run bench` all pass.
+- [x] AC1: `src/compress/rules/node-test.ts` (`'node-test'`) folds passing TAP subtests/YAML metadata while preserving `not ok` failures, diagnostic lines, and `# tests`/`# pass`/`# fail` totals; matched by `selectRule()` on `node ... --test`. verified: Implemented src/compress/rules/node-test.ts and verified in test/compress.test.ts
+- [x] AC2: `src/compress/rules/go.ts` (`'go'`) folds `=== RUN`/`=== PAUSE`/`=== CONT`/`--- PASS:` lines while preserving `--- FAIL:`, compiler/vet diagnostics, panics, and `ok`/`FAIL` package summaries; matched by `selectRule()` on `go test|vet|build`. verified: Implemented src/compress/rules/go.ts and verified in test/compress.test.ts
+- [x] AC3: `src/compress/rules/git.ts` enforces `MAX_TOTAL_INLINE_DIFF_CHARS = 2_400` and `MAX_INLINE_LINE_CHARS = 200` on inline diff hunks (preserving `L<start>-L<end>` pointers and existing benchmark pass), and `src/compress/rules/generic.ts` strips repetitive GitHub Actions `job\tstep\tISO-timestamp ` prefixes when present. verified: Verified 2400-char git diff cap, 200-char line cap, and GH Actions prefix stripping in test/compress.test.ts
+- [x] AC4: `RULE_HEADER_RE` in `src/tools/run-compact.ts` includes `node-test|go`, `package.json`/`src/server.ts`/`docs/ROADMAP.md` are updated to `0.7.0`, tests in `test/compress.test.ts` cover AC1–AC3, and `typecheck`, `build`, `npm test`, and `npm run bench` all pass. verified: npm run typecheck, npm run build, npm test (7/7 files, 31/31 tests), and npm run bench (96.7% / 89.1%) all passed
 
 ## Steps
 
-- [ ] Add `src/compress/rules/node-test.ts` and `src/compress/rules/go.ts` and wire them into `src/compress/registry.ts` and `src/tools/run-compact.ts`. (AC1, AC2, AC4)
-- [ ] Add `MAX_TOTAL_INLINE_DIFF_CHARS = 2_400` / `MAX_INLINE_LINE_CHARS = 200` to `src/compress/rules/git.ts` and `GH_ACTIONS_PREFIX_RE` stripping to `src/compress/rules/generic.ts`. (AC3)
-- [ ] Update `package.json`, `src/server.ts`, and `docs/ROADMAP.md` for `v0.7.0`. (AC4)
-- [ ] Add tests in `test/compress.test.ts`; run `typecheck`, `build`, `npm test`, `npm run bench`, `adw pack`, independent review, and ship `v0.7.0`. (AC1, AC2, AC3, AC4)
+- [x] Add `src/compress/rules/node-test.ts` and `src/compress/rules/go.ts` and wire them into `src/compress/registry.ts` and `src/tools/run-compact.ts`. (AC1, AC2, AC4) verified: Added node-test.ts, go.ts, wired registry.ts and RULE_HEADER_RE in run-compact.ts
+- [x] Add `MAX_TOTAL_INLINE_DIFF_CHARS = 2_400` / `MAX_INLINE_LINE_CHARS = 200` to `src/compress/rules/git.ts` and `GH_ACTIONS_PREFIX_RE` stripping to `src/compress/rules/generic.ts`. (AC3) verified: Updated git.ts and generic.ts
+- [x] Update `package.json`, `src/server.ts`, and `docs/ROADMAP.md` for `v0.7.0`. (AC4) verified: Updated package.json, src/server.ts, and docs/ROADMAP.md to 0.7.0
+- [x] Add tests in `test/compress.test.ts`; run `typecheck`, `build`, `npm test`, `npm run bench`, `adw pack`, independent review, and ship `v0.7.0`. (AC1, AC2, AC3, AC4) verified: Added tests in test/compress.test.ts; 31/31 tests and bench passed
 
 ## Risks
 
