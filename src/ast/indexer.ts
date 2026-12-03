@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { normalizeRelPath, type SymbolStore } from '../store/symbols.js';
-import { extractFileAst, extractMarkdown } from './extract.js';
+import { AST_INDEX_VERSION, normalizeRelPath, type SymbolStore } from '../store/symbols.js';
+import { extractFileAst, extractMarkdown, extractPowerShell, extractXaml } from './extract.js';
 import { detectLanguage, getParserForLang, type SupportedLang } from './parser.js';
 import type Parser from 'web-tree-sitter';
 
@@ -114,7 +114,8 @@ export async function indexWorkspace(
       const mtimeMs = Math.trunc(stat.mtimeMs);
       const existing = store.getFileMeta(relPath);
 
-      if (existing && existing.mtime_ms === mtimeMs) {
+      const currentIndex = existing?.ast_version === AST_INDEX_VERSION;
+      if (currentIndex && existing.mtime_ms === mtimeMs) {
         skipped += 1;
         continue;
       }
@@ -122,16 +123,26 @@ export async function indexWorkspace(
       const source = readFileSync(fullPath, 'utf8');
       const sha256 = createHash('sha256').update(source).digest('hex');
 
-      if (existing && existing.sha256 === sha256) {
+      if (currentIndex && existing.sha256 === sha256) {
         store.touchFileMtime(relPath, mtimeMs);
         skipped += 1;
         continue;
       }
 
-      const extracted =
-        lang === 'markdown'
-          ? extractMarkdown(source)
-          : extractFileAst(lang, source, await getCachedParser(lang));
+      let extracted;
+      switch (lang) {
+        case 'markdown':
+          extracted = extractMarkdown(source);
+          break;
+        case 'powershell':
+          extracted = extractPowerShell(source);
+          break;
+        case 'xaml':
+          extracted = extractXaml(source);
+          break;
+        default:
+          extracted = extractFileAst(lang, source, await getCachedParser(lang));
+      }
 
       store.upsertFileIndex({
         relPath,

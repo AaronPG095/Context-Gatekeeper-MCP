@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,6 +20,46 @@ describe('Navigation tools (repoMap, symbolOutline, readSymbol, findReferences)'
     while (tempDirs.length > 0) {
       rmSync(tempDirs.pop()!, { recursive: true, force: true });
     }
+  });
+
+  it('boosts recently changed files only when truncating and searches leading docs', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cgk-ranking-'));
+    tempDirs.push(dir);
+    const db = openDatabase(':memory:');
+    dbs.push(db);
+    const store = new SymbolStore(db);
+    const workspace = join(dir, 'workspace');
+    mkdirSync(workspace);
+    writeFileSync(join(workspace, 'a-stable.ts'), 'export function stable() {}\n');
+    writeFileSync(join(workspace, 'call.ts'), 'import { stable } from "./a-stable";\nstable();\n');
+    writeFileSync(join(workspace, 'z-récént.ts'), [
+      '/** A hydrological overview. */', 'export function recent() {}',
+      '// This detached comment mentions sedimentation.', '', 'export const other = () => {};', '',
+      '/** Studies hydrology. */', 'export function climate() {}',
+      'export function hydrology() {}',
+    ].join('\n'));
+    await indexWorkspace(store, workspace);
+
+    const input = { rootDir: workspace, limit: 1 };
+    expect(repoMap(store, input).content).toMatch(/^a-stable\.ts/);
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'pipe' });
+    git('init', '--quiet');
+    git('add', '--', 'workspace/z-récént.ts');
+    git('-c', 'user.name=CGK Test', '-c', 'user.email=cgk@example.com', '-c', 'commit.gpgsign=false',
+      '-c', 'core.hooksPath=.git/no-hooks', 'commit', '--quiet', '-m', 'Recent change');
+
+    expect(repoMap(store, input)).toMatchObject({ files_count: 1, omitted_count: 2 });
+    expect(repoMap(store, input).content).toMatch(/^z-récént\.ts/);
+    expect(repoMap(store, { rootDir: workspace, limit: 3 }).content).toMatch(/^a-stable\.ts/);
+    expect(repoMap(store, { ...input, query: 'hydrological' }).content).toContain('z-récént.ts:L2');
+    const mixedHits = repoMap(store, { ...input, limit: 10, query: 'hydrology' });
+    expect(mixedHits.content).toContain('[function] climate');
+    expect(mixedHits.content).toContain('[function] hydrology');
+    expect(repoMap(store, { ...input, query: 'sedimentation' }).files_count).toBe(0);
+
+    writeFileSync(join(workspace, 'extra.ts'), 'stable();\nstable();\n');
+    await indexWorkspace(store, workspace);
+    expect(repoMap(store, input).content).toMatch(/^a-stable\.ts/);
   });
 
   it('supports repoMap, symbolOutline, readSymbol, and findReferences across TS and C#', async () => {

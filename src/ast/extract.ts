@@ -9,6 +9,19 @@ export interface ExtractedFileAst {
 }
 
 type SyntaxNode = Parser.SyntaxNode;
+type AddRef = (name: string | undefined, node: SyntaxNode) => void;
+
+const GO_SYMBOLS = new Map([
+  ['function_declaration', 'function'], ['method_declaration', 'method'],
+  ['type_spec', 'type'], ['type_alias', 'type'], ['const_spec', 'const'], ['var_spec', 'variable'],
+]);
+const RUST_SYMBOLS = new Map([
+  ['function_item', 'function'], ['function_signature_item', 'method'],
+  ['struct_item', 'struct'], ['enum_item', 'enum'], ['union_item', 'union'],
+  ['trait_item', 'trait'], ['type_item', 'type'], ['associated_type', 'type'],
+  ['mod_item', 'module'], ['const_item', 'const'], ['static_item', 'static'],
+  ['macro_definition', 'macro'],
+]);
 
 const IGNORE_REFS = new Set([
   'console',
@@ -81,6 +94,8 @@ export function extractFileAst(
       walkCSharp(tree.rootNode, lines, undefined, symbols, addRef);
     } else if (lang === 'python') {
       walkPython(tree.rootNode, lines, undefined, symbols, addRef);
+    } else if (lang === 'go' || lang === 'rust') {
+      walkGoOrRust(tree.rootNode, lang, lines, undefined, symbols, addRef);
     } else {
       walkTypeScript(tree.rootNode, lines, undefined, false, symbols, addRef);
     }
@@ -103,6 +118,106 @@ function makeSignature(node: SyntaxNode, lines: string[]): string {
 
 function getFieldText(node: SyntaxNode, field: string): string | undefined {
   return node.childForFieldName(field)?.text;
+}
+
+function cleanComment(text: string): string {
+  return text.replace(/^(?:\/\*+!?|<#|<!--)/, '').replace(/(?:\*\/|#>|-->)$/, '')
+    .split('\n')
+    .map((line) => line.trim().replace(/^(?:\/\/[/!]?|#|\*)\s?/, '').trim())
+    .join('\n')
+    .trim();
+}
+
+function leadingComments(node: SyntaxNode): string | undefined {
+  let start = node;
+  const comments: string[] = [];
+  for (let prev = node.previousNamedSibling; prev; prev = prev.previousNamedSibling) {
+    if (start.startPosition.row - prev.endPosition.row > 1) break;
+    if (prev.type === 'attribute_item') {
+      start = prev;
+      continue;
+    }
+    if (!/^(?:comment|line_comment|block_comment)$/.test(prev.type)) break;
+    if (prev.previousNamedSibling?.endPosition.row === prev.startPosition.row) break;
+    comments.unshift(cleanComment(prev.text));
+    start = prev;
+  }
+  return comments.join('\n').trim() || undefined;
+}
+
+function pythonDocstring(node: SyntaxNode): string | undefined {
+  const first = node.childForFieldName('body')?.namedChildren.find((child) => child.type !== 'comment');
+  const expression = first?.type === 'expression_statement' ? first.firstNamedChild : null;
+  if (expression?.type === 'string') {
+    const text = expression.text;
+    const quote = /^[ru]?("""|'''|"|')/i.exec(text)?.[1];
+    if (quote && text.endsWith(quote)) {
+      return text.slice(text.indexOf(quote) + quote.length, -quote.length).trim() || undefined;
+    }
+  }
+  return leadingComments(node.parent?.type === 'decorated_definition' ? node.parent : node);
+}
+
+function walkGoOrRust(
+  node: SyntaxNode,
+  lang: 'go' | 'rust',
+  lines: string[],
+  scope: string | undefined,
+  symbols: SymbolInput[],
+  addRef: AddRef,
+  insideFunction = false,
+): void {
+  const go = lang === 'go';
+  const kind = (go ? GO_SYMBOLS : RUST_SYMBOLS).get(node.type);
+  const params = node.childForFieldName('receiver');
+  const receiver = params?.firstNamedChild?.childForFieldName('type')?.text;
+  const owner = receiver?.replace(/^\*/, '').split('[')[0] ?? scope;
+  const nameNode = node.childForFieldName('name');
+
+  if (kind && nameNode && !insideFunction) {
+    const name = nameNode.text;
+    const qualifiedName = owner ? owner + '.' + name : name;
+    const declaration = go && /_spec$|^type_alias$/.test(node.type) &&
+      node.parent?.startPosition.row === node.startPosition.row ? node.parent : node;
+    const names = go ? node.childrenForFieldName('name') : [nameNode];
+    for (const declaredName of names) {
+      symbols.push({
+        name: declaredName.text,
+        qualifiedName: owner ? owner + '.' + declaredName.text : declaredName.text,
+        kind: kind === 'function' && owner && node.parent?.parent?.type !== 'mod_item' ? 'method' : kind,
+        signature: makeSignature(declaration, lines),
+        docstring: leadingComments(declaration),
+        isExported: go ? /^\p{Lu}/u.test(declaredName.text) :
+          node.namedChildren.some((child) => child.type === 'visibility_modifier'),
+        startLine: node.startPosition.row + 1,
+        endLine: node.endPosition.row + 1,
+        parentQualifiedName: owner,
+      });
+    }
+    scope = qualifiedName;
+  } else if (node.type === 'impl_item') {
+    const type = node.childForFieldName('type');
+    const name = type && (getFieldText(type, 'type') ?? getFieldText(type, 'name') ?? type.text);
+    if (name) scope = scope ? scope + '.' + name : name;
+  }
+
+  if (node.type === 'call_expression' || node.type === 'macro_invocation') {
+    let target = node.childForFieldName('function') ?? node.childForFieldName('macro');
+    if (target?.type === 'generic_function') target = target.childForFieldName('function');
+    if (target) {
+      const name = target.childForFieldName('field') ?? target.childForFieldName('name') ?? target;
+      if (/^(?:identifier|field_identifier|type_identifier)$/.test(name.type)) {
+        addRef(name.text, name);
+      }
+    }
+  } else if (node.type === 'type_identifier' && !node.parent?.childForFieldName('name')?.equals(node)) {
+    addRef(node.text, node);
+  }
+
+  const inBody = insideFunction || kind === 'function' || kind === 'method';
+  for (const child of node.namedChildren) {
+    walkGoOrRust(child, lang, lines, scope, symbols, addRef, inBody);
+  }
 }
 
 function walkTypeScript(
@@ -142,6 +257,7 @@ function walkTypeScript(
         qualifiedName,
         kind,
         signature: makeSignature(node, lines),
+        docstring: leadingComments(node.parent?.type === 'export_statement' ? node.parent : node),
         isExported: parentExported,
         startLine: node.startPosition.row + 1,
         endLine: node.endPosition.row + 1,
@@ -171,6 +287,7 @@ function walkTypeScript(
         qualifiedName,
         kind: 'method',
         signature: makeSignature(node, lines),
+        docstring: leadingComments(node),
         isExported: false,
         startLine: node.startPosition.row + 1,
         endLine: node.endPosition.row + 1,
@@ -203,6 +320,7 @@ function walkTypeScript(
           qualifiedName: name,
           kind: 'function',
           signature: makeSignature(node, lines),
+          docstring: leadingComments(node.parent?.type === 'export_statement' ? node.parent : node),
           isExported: parentExported,
           startLine: node.startPosition.row + 1,
           endLine: node.endPosition.row + 1,
@@ -318,6 +436,7 @@ function walkCSharp(
         qualifiedName,
         kind,
         signature: makeSignature(node, lines),
+        docstring: leadingComments(node),
         isExported: hasPublicOrInternalModifier(node),
         startLine: node.startPosition.row + 1,
         endLine: node.endPosition.row + 1,
@@ -355,6 +474,7 @@ function walkCSharp(
         qualifiedName,
         kind,
         signature: makeSignature(node, lines),
+        docstring: leadingComments(node),
         isExported: hasPublicOrInternalModifier(node),
         startLine: node.startPosition.row + 1,
         endLine: node.endPosition.row + 1,
@@ -447,6 +567,7 @@ function walkPython(
         qualifiedName,
         kind: 'class',
         signature: makeSignature(node, lines),
+        docstring: pythonDocstring(node),
         isExported: !name.startsWith('_'),
         startLine: node.startPosition.row + 1,
         endLine: node.endPosition.row + 1,
@@ -467,6 +588,7 @@ function walkPython(
         qualifiedName,
         kind: parentQualified ? 'method' : 'function',
         signature: makeSignature(node, lines),
+        docstring: pythonDocstring(node),
         isExported: !parentQualified && !name.startsWith('_'),
         startLine: node.startPosition.row + 1,
         endLine: node.endPosition.row + 1,
@@ -509,6 +631,175 @@ function walkPythonRefsOnly(
   for (const child of node.namedChildren) {
     walkPythonRefsOnly(child, addRef);
   }
+}
+
+export function extractPowerShell(source: string): ExtractedFileAst {
+  const text = source.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+  const lines = text.split('\n');
+  const symbols: SymbolInput[] = [];
+  const scopes: Array<SymbolInput | undefined> = [];
+  const tokens = new RegExp([
+    /<#(?:[\s\S]*?#>|[\s\S]*$)|#[^\n]*/.source,
+    /@"[^\n]*\n[\s\S]*?^"@|@'[^\n]*\n[\s\S]*?^'@/.source,
+    /'(?:''|[^'])*'|"(?:`[\s\S]|""|[^"`])*"|`[\s\S]/.source,
+    /(?<=^|[;{}])[ \t]*(?<kind>function|filter|workflow|class|enum)[ \t]+(?<name>[\w-]+(?::[\w-]+)?)/.source,
+    /[(){}]/.source,
+  ].join('|'), 'gim');
+  const locate = lineLocator(text);
+  let pending: SymbolInput | undefined;
+  let scope: SymbolInput | undefined;
+  let parenDepth = 0;
+  let declarationDepth = 0;
+  let comments: string[] = [];
+  let commentEnd = 0;
+
+  for (const token of text.matchAll(tokens)) {
+    const value = token[0];
+    const { row, column } = locate(token.index);
+    const { kind, name } = token.groups ?? {};
+    const contiguous = comments.length > 0 &&
+      /^[ \t]*(?:\n[ \t]*)?$/.test(text.slice(commentEnd, token.index));
+    if (value.startsWith('#') || value.startsWith('<#')) {
+      if (!contiguous) comments = [];
+      if (!lines[row].slice(0, column).trim()) {
+        comments.push(cleanComment(value));
+        commentEnd = token.index + value.length;
+      }
+      continue;
+    }
+
+    if (kind && name) {
+      declarationDepth = parenDepth;
+      const bareName = name.split(':').at(-1)!;
+      pending = {
+        name: bareName,
+        qualifiedName: scope ? scope.qualifiedName + '.' + bareName : bareName,
+        kind: kind.toLowerCase(),
+        signature: lines[row].trim().replace(/\{\s*$/, '').trim().slice(0, 160),
+        docstring: contiguous ? comments.join('\n').trim() || undefined : undefined,
+        isExported: !scope && !/^private:/i.test(name),
+        parentQualifiedName: scope?.qualifiedName,
+        startLine: row + 1,
+        endLine: row + 1,
+      };
+      symbols.push(pending);
+    } else if (value === '{') {
+      scopes.push(scope);
+      if (pending && parenDepth === declarationDepth) {
+        scope = pending;
+        pending = undefined;
+      }
+    } else if (value === '}' && scopes.length > 0) {
+      const previous = scopes.pop();
+      if (scope && scope !== previous) scope.endLine = row + 1;
+      scope = previous;
+    } else if (value === '(') {
+      parenDepth += 1;
+    } else if (value === ')') {
+      parenDepth -= 1;
+    }
+    comments = [];
+  }
+  return { symbols, refs: [], lineCount: lines.length };
+}
+
+// Both lightweight scanners visit source offsets in order.
+function lineLocator(source: string) {
+  let row = 0;
+  let lineStart = 0;
+  let nextBreak = source.indexOf('\n');
+  return (offset: number) => {
+    while (nextBreak !== -1 && nextBreak < offset) {
+      row += 1;
+      lineStart = nextBreak + 1;
+      nextBreak = source.indexOf('\n', lineStart);
+    }
+    return { row, column: offset - lineStart };
+  };
+}
+
+const XAML_EVENTS = new Set([
+  'Click', 'DoubleClick', 'Loaded', 'Unloaded', 'Initialized', 'Closing', 'Closed',
+  'Tapped', 'DoubleTapped', 'RightTapped', 'Holding', 'GotFocus', 'LostFocus',
+  'Checked', 'Unchecked', 'Indeterminate', 'Drop', 'DragEnter', 'DragLeave',
+  'DragOver', 'DragStarting', 'DropCompleted', 'Submit', 'KeyDown', 'KeyUp',
+  'PreviewKeyDown', 'PreviewKeyUp', 'MouseEnter', 'MouseLeave', 'MouseMove',
+  'MouseDown', 'MouseUp', 'MouseLeftButtonDown', 'MouseLeftButtonUp',
+  'PointerPressed', 'PointerReleased', 'PointerMoved', 'PointerEntered',
+  'PointerExited', 'PointerCanceled', 'PointerCaptureLost', 'SelectionChanged',
+  'TextChanged', 'ValueChanged', 'SizeChanged', 'DataContextChanged', 'Navigated',
+  'ItemClick', 'Opened', 'Completed', 'Invoked', 'Submitted', 'Tick',
+]);
+
+export function extractXaml(source: string): ExtractedFileAst {
+  const text = source.replace(/\r\n/g, '\n');
+  const lines = text.split('\n');
+  const symbols: SymbolInput[] = [];
+  const refs: SymbolRefInput[] = [];
+  const stack: Array<{ tag: string; symbols: SymbolInput[] }> = [];
+  const locate = lineLocator(text);
+  const tokens = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<(\/?)([\w:.-]+)((?:"[^"]*"|'[^']*'|[^"'<>])*)>/g;
+  let comment: { end: number; text: string } | undefined;
+
+  for (const token of text.matchAll(tokens)) {
+    const [tagText, closing, tag, body] = token;
+    if (!tag) {
+      comment = tagText.startsWith('<!--')
+        ? { end: token.index + tagText.length, text: cleanComment(tagText) }
+        : undefined;
+      continue;
+    }
+    const { row } = locate(token.index);
+    const docstring = comment && /^[ \t]*(?:\n[ \t]*)?$/.test(text.slice(comment.end, token.index))
+      ? comment.text : undefined;
+    comment = undefined;
+    if (closing) {
+      const frame = stack.at(-1);
+      if (frame?.tag === tag) {
+        stack.pop();
+        for (const symbol of frame.symbols) symbol.endLine = row + 1;
+      }
+      continue;
+    }
+
+    const elementSymbols: SymbolInput[] = [];
+    const attributes = [...body.matchAll(/([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)];
+    for (const attr of attributes) {
+      const [, key, doubleQuoted, singleQuoted] = attr;
+      const name = doubleQuoted ?? singleQuoted;
+      const isClass = key === 'x:Class';
+      const isElement = key === 'x:Name' || key === 'Name';
+      const event = key.split('.').at(-1)!.replace(/^Preview/, '');
+      const isHandler = XAML_EVENTS.has(event) && /^\w+$/.test(name);
+      if (!name || (!isClass && !isElement && !isHandler)) continue;
+      const position = locate(token.index + 1 + tag.length + attr.index);
+      const symbol: SymbolInput = {
+        name,
+        qualifiedName: name,
+        kind: isClass ? 'class' : isElement ? 'element' : 'event',
+        signature: tagText.replace(/\s+/g, ' ').slice(0, 160),
+        docstring: isHandler ? undefined : docstring,
+        isExported: !isHandler,
+        startLine: isHandler ? position.row + 1 : row + 1,
+        endLine: position.row + 1,
+      };
+      symbols.push(symbol);
+      if (isHandler) {
+        refs.push({
+          symbolName: name,
+          lineNo: position.row + 1,
+          colNo: position.column + 1,
+          snippet: lines[position.row].trim().slice(0, 160),
+        });
+      } else {
+        elementSymbols.push(symbol);
+      }
+    }
+    const endLine = locate(token.index + tagText.length - 1).row + 1;
+    for (const symbol of elementSymbols) symbol.endLine = endLine;
+    if (!/\/\s*>$/.test(tagText)) stack.push({ tag, symbols: elementSymbols });
+  }
+  return { symbols, refs, lineCount: lines.length };
 }
 
 /**

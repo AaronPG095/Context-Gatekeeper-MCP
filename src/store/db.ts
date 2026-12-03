@@ -86,7 +86,8 @@ CREATE TABLE IF NOT EXISTS files (
   sha256 TEXT NOT NULL,
   mtime_ms INTEGER NOT NULL,
   line_count INTEGER NOT NULL,
-  indexed_at INTEGER NOT NULL
+  indexed_at INTEGER NOT NULL,
+  ast_version INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS symbols (
@@ -96,6 +97,7 @@ CREATE TABLE IF NOT EXISTS symbols (
   qualified_name TEXT NOT NULL,
   kind TEXT NOT NULL,
   signature TEXT NOT NULL,
+  docstring TEXT NOT NULL DEFAULT '',
   is_exported INTEGER NOT NULL,
   start_line INTEGER NOT NULL,
   end_line INTEGER NOT NULL,
@@ -116,25 +118,6 @@ CREATE TABLE IF NOT EXISTS symbol_refs (
 
 CREATE INDEX IF NOT EXISTS idx_symbol_refs_name ON symbol_refs(symbol_name);
 
-CREATE VIRTUAL TABLE IF NOT EXISTS symbols_fts USING fts5(
-  name,
-  qualified_name,
-  signature,
-  content='symbols',
-  content_rowid='id',
-  tokenize='unicode61 tokenchars ''_.-/'''
-);
-
-CREATE TRIGGER IF NOT EXISTS symbols_ai AFTER INSERT ON symbols BEGIN
-  INSERT INTO symbols_fts(rowid, name, qualified_name, signature)
-  VALUES (new.id, new.name, new.qualified_name, new.signature);
-END;
-
-CREATE TRIGGER IF NOT EXISTS symbols_ad AFTER DELETE ON symbols BEGIN
-  INSERT INTO symbols_fts(symbols_fts, rowid, name, qualified_name, signature)
-  VALUES ('delete', old.id, old.name, old.qualified_name, old.signature);
-END;
-
 CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -154,6 +137,28 @@ CREATE INDEX IF NOT EXISTS idx_tool_events_created_at ON tool_events(created_at)
 CREATE INDEX IF NOT EXISTS idx_tool_events_tool_target ON tool_events(tool, target);
 `;
 
+const SYMBOL_SEARCH_SQL = `
+CREATE VIRTUAL TABLE IF NOT EXISTS symbols_fts USING fts5(
+  name,
+  qualified_name,
+  signature,
+  docstring,
+  content='symbols',
+  content_rowid='id',
+  tokenize='unicode61 tokenchars ''_.-/'''
+);
+
+CREATE TRIGGER IF NOT EXISTS symbols_ai AFTER INSERT ON symbols BEGIN
+  INSERT INTO symbols_fts(rowid, name, qualified_name, signature, docstring)
+  VALUES (new.id, new.name, new.qualified_name, new.signature, new.docstring);
+END;
+
+CREATE TRIGGER IF NOT EXISTS symbols_ad AFTER DELETE ON symbols BEGIN
+  INSERT INTO symbols_fts(symbols_fts, rowid, name, qualified_name, signature, docstring)
+  VALUES ('delete', old.id, old.name, old.qualified_name, old.signature, old.docstring);
+END;
+`;
+
 /**
  * Opens (and initializes if needed) the Context Gatekeeper SQLite database
  * using Node's built-in `node:sqlite` (`DatabaseSync`) with FTS5 enabled.
@@ -171,21 +176,40 @@ export function openDatabase(dbPath: string = getDefaultDbPath()): DatabaseSync 
   }
   db.exec('PRAGMA foreign_keys = ON;');
   db.exec('PRAGMA busy_timeout = 5000;');
-  db.exec(SCHEMA_SQL);
-  const artifactCols = db.prepare('PRAGMA table_info(artifacts)').all() as Array<{
-    name: string;
-  }>;
-  if (!artifactCols.some((c) => c.name === 'summary_text')) {
-    db.exec("ALTER TABLE artifacts ADD COLUMN summary_text TEXT NOT NULL DEFAULT '';");
-  }
-  const symCount = (db.prepare('SELECT COUNT(*) AS cnt FROM symbols').get() as { cnt: number }).cnt;
-  if (symCount > 0) {
-    const ftsDocCount = (
-      db.prepare('SELECT COUNT(*) AS cnt FROM symbols_fts_docsize').get() as { cnt: number }
-    ).cnt;
-    if (ftsDocCount === 0) {
+  const hasColumn = (table: string, column: string) =>
+    db.prepare(`PRAGMA table_info(${table})`).all().some((row) => row.name === column);
+
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    db.exec(SCHEMA_SQL);
+    if (!hasColumn('artifacts', 'summary_text')) {
+      db.exec("ALTER TABLE artifacts ADD COLUMN summary_text TEXT NOT NULL DEFAULT '';");
+    }
+    if (!hasColumn('files', 'ast_version')) {
+      db.exec('ALTER TABLE files ADD COLUMN ast_version INTEGER NOT NULL DEFAULT 0;');
+    }
+    if (!hasColumn('symbols', 'docstring')) {
+      db.exec("ALTER TABLE symbols ADD COLUMN docstring TEXT NOT NULL DEFAULT '';");
+    }
+    const rebuild = !hasColumn('symbols_fts', 'docstring');
+    if (rebuild) {
+      db.exec(`
+        DROP TRIGGER IF EXISTS symbols_ai;
+        DROP TRIGGER IF EXISTS symbols_ad;
+        DROP TABLE IF EXISTS symbols_fts;
+      `);
+    }
+    db.exec(SYMBOL_SEARCH_SQL);
+    if (rebuild || (
+      db.prepare('SELECT 1 FROM symbols LIMIT 1').get() &&
+      !db.prepare('SELECT 1 FROM symbols_fts_docsize LIMIT 1').get()
+    )) {
       db.exec("INSERT INTO symbols_fts(symbols_fts) VALUES('rebuild');");
     }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.close();
+    throw error;
   }
   return db;
 }

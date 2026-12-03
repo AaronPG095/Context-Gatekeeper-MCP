@@ -8,6 +8,10 @@ export type SupportedLang =
   | 'javascript'
   | 'csharp'
   | 'python'
+  | 'go'
+  | 'rust'
+  | 'powershell'
+  | 'xaml'
   | 'markdown';
 
 const EXT_TO_LANG: Record<string, SupportedLang> = {
@@ -21,6 +25,11 @@ const EXT_TO_LANG: Record<string, SupportedLang> = {
   '.jsx': 'javascript',
   '.cs': 'csharp',
   '.py': 'python',
+  '.go': 'go',
+  '.rs': 'rust',
+  '.ps1': 'powershell',
+  '.psm1': 'powershell',
+  '.xaml': 'xaml',
   '.md': 'markdown',
 };
 
@@ -30,6 +39,8 @@ const LANG_TO_WASM: Partial<Record<SupportedLang, string>> = {
   javascript: 'tree-sitter-wasms/out/tree-sitter-javascript.wasm',
   csharp: 'tree-sitter-wasms/out/tree-sitter-c_sharp.wasm',
   python: 'tree-sitter-wasms/out/tree-sitter-python.wasm',
+  go: 'tree-sitter-wasms/out/tree-sitter-go.wasm',
+  rust: 'tree-sitter-wasms/out/tree-sitter-rust.wasm',
 };
 
 const require = createRequire(import.meta.url);
@@ -37,7 +48,7 @@ let initPromise: Promise<void> | null = null;
 const languageCache = new Map<SupportedLang, Promise<Parser.Language>>();
 
 /**
- * Maps a file path's extension to a supported Tree-sitter language, or `null`.
+ * Maps a file path's extension to a supported indexing language, or `null`.
  */
 export function detectLanguage(filePath: string): SupportedLang | null {
   return EXT_TO_LANG[extname(filePath).toLowerCase()] ?? null;

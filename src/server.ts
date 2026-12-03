@@ -146,7 +146,7 @@ export function createGatekeeperServer(
 
   const server = new McpServer({
     name: 'context-gatekeeper-mcp',
-    version: '0.7.0',
+    version: '0.8.0',
   });
 
   server.registerTool(
@@ -240,7 +240,7 @@ export function createGatekeeperServer(
       const started = Date.now();
       const ws = getWorkspace(root);
       await ws.ensureIndexed();
-      const res = repoMap(ws.symbolStore, { path, depth, limit, query });
+      const res = repoMap(ws.symbolStore, { path, depth, limit, query, rootDir: ws.rootDir });
       safeRecord(ws.telemetryStore, {
         tool: 'repo_map',
         target: query ? `query:${query}` : (path ?? '.'),

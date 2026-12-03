@@ -1,6 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { buildSafeFtsQuery } from './artifacts.js';
 
+export const AST_INDEX_VERSION = 1;
+
 export interface FileRecord {
   id: number;
   rel_path: string;
@@ -9,6 +11,7 @@ export interface FileRecord {
   mtime_ms: number;
   line_count: number;
   indexed_at: number;
+  ast_version: number;
 }
 
 export interface SymbolInput {
@@ -16,6 +19,7 @@ export interface SymbolInput {
   qualifiedName: string;
   kind: string;
   signature: string;
+  docstring?: string;
   isExported: boolean;
   startLine: number;
   endLine: number;
@@ -29,6 +33,7 @@ export interface SymbolRecord {
   qualified_name: string;
   kind: string;
   signature: string;
+  docstring: string;
   is_exported: number;
   start_line: number;
   end_line: number;
@@ -123,14 +128,15 @@ export class SymbolStore {
     const now = Date.now();
 
     const upsertFile = this.db.prepare(`
-      INSERT INTO files (rel_path, lang, sha256, mtime_ms, line_count, indexed_at)
-      VALUES (?, ?, ?, ?, ?, ?)
+      INSERT INTO files (rel_path, lang, sha256, mtime_ms, line_count, indexed_at, ast_version)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(rel_path) DO UPDATE SET
         lang = excluded.lang,
         sha256 = excluded.sha256,
         mtime_ms = excluded.mtime_ms,
         line_count = excluded.line_count,
-        indexed_at = excluded.indexed_at
+        indexed_at = excluded.indexed_at,
+        ast_version = excluded.ast_version
       RETURNING id
     `);
 
@@ -138,9 +144,9 @@ export class SymbolStore {
     const deleteRefs = this.db.prepare('DELETE FROM symbol_refs WHERE file_id = ?');
     const insertSymbol = this.db.prepare(`
       INSERT INTO symbols (
-        file_id, name, qualified_name, kind, signature,
+        file_id, name, qualified_name, kind, signature, docstring,
         is_exported, start_line, end_line, parent_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const insertRef = this.db.prepare(`
       INSERT INTO symbol_refs (file_id, symbol_name, line_no, col_no, snippet)
@@ -156,6 +162,7 @@ export class SymbolStore {
         input.mtimeMs,
         input.lineCount,
         now,
+        AST_INDEX_VERSION,
       ) as { id: number };
       const fileId = fileRow.id;
 
@@ -173,6 +180,7 @@ export class SymbolStore {
           sym.qualifiedName,
           sym.kind,
           sym.signature,
+          sym.docstring ?? '',
           sym.isExported ? 1 : 0,
           sym.startLine,
           sym.endLine,
@@ -325,6 +333,9 @@ export class SymbolStore {
     const ftsQuery = buildSafeFtsQuery(trimmed);
 
     if (ftsQuery) {
+      // The symbol tokenizer preserves dots for qualified names. Prefix
+      // matching in prose also finds a word followed by sentence punctuation.
+      const docstringQuery = buildSafeFtsQuery(trimmed, true);
       try {
         const rows = this.db
           .prepare(
@@ -336,7 +347,7 @@ export class SymbolStore {
              ORDER BY s.is_exported DESC, f.rel_path ASC, s.start_line ASC
              LIMIT ?`,
           )
-          .all(ftsQuery, max) as unknown as SymbolSearchHit[];
+          .all(`${ftsQuery} OR docstring : (${docstringQuery})`, max) as unknown as SymbolSearchHit[];
         if (rows.length > 0) return rows;
       } catch {
         // Fall back to LIKE below.
@@ -350,10 +361,11 @@ export class SymbolStore {
          FROM symbols s
          JOIN files f ON f.id = s.file_id
          WHERE s.qualified_name LIKE ? ESCAPE '\\' OR s.signature LIKE ? ESCAPE '\\'
+            OR s.docstring LIKE ? ESCAPE '\\'
          ORDER BY s.is_exported DESC, f.rel_path ASC, s.start_line ASC
          LIMIT ?`,
       )
-      .all(`%${escaped}%`, `%${escaped}%`, max) as unknown as SymbolSearchHit[];
+      .all(`%${escaped}%`, `%${escaped}%`, `%${escaped}%`, max) as unknown as SymbolSearchHit[];
   }
 
   getOneHopDependencies(
