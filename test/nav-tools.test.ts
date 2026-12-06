@@ -22,6 +22,36 @@ describe('Navigation tools (repoMap, symbolOutline, readSymbol, findReferences)'
     }
   });
 
+  it('limits outlines in source order and filters names and signatures before limiting', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cgk-outline-'));
+    tempDirs.push(dir);
+    const db = openDatabase(':memory:');
+    dbs.push(db);
+    const store = new SymbolStore(db);
+    const file = 'many.ts';
+    const declarations = Array.from({ length: 85 }, (_, index) =>
+      `export function item${85 - index}(value: ${index > 79 ? 'string' : 'number'}) {}`,
+    );
+    writeFileSync(join(dir, file), declarations.join('\n'));
+    await indexWorkspace(store, dir);
+
+    const outline = symbolOutline(store, { file });
+    expect(outline.symbol_count).toBe(85);
+    expect(outline.content.split('\n').slice(1, 3)).toEqual([
+      expect.stringContaining('L1-L1 [exported function] item85'),
+      expect.stringContaining('L2-L2 [exported function] item84'),
+    ]);
+    expect(outline.content).toContain('5 symbols omitted');
+    expect(outline.content).not.toContain('L81-L81');
+    const filtered = symbolOutline(store, { file, limit: 1, query: ' STRING ' });
+    expect(filtered.symbol_count).toBe(5);
+    expect(filtered.content).toContain('L81-L81 [exported function] item5');
+    expect(filtered.content).toContain('4 symbols omitted');
+    expect(symbolOutline(store, { file, query: 'ITEM85' }).symbol_count).toBe(1);
+    expect(symbolOutline(store, { file, query: 'no-such-symbol' }).content).toContain('no matching symbols');
+    expect(symbolOutline(store, { file, limit: 85 }).content).toContain('L85-L85');
+  });
+
   it('boosts recently changed files only when truncating and searches leading docs', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'cgk-ranking-'));
     tempDirs.push(dir);

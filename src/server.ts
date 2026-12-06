@@ -146,7 +146,7 @@ export function createGatekeeperServer(
 
   const server = new McpServer({
     name: 'context-gatekeeper-mcp',
-    version: '0.8.0',
+    version: '0.9.0',
   });
 
   server.registerTool(
@@ -259,13 +259,15 @@ export function createGatekeeperServer(
       inputSchema: {
         file: z.string(),
         root: z.string().optional(),
+        limit: z.number().int().positive().optional(),
+        query: z.string().optional(),
       },
     },
-    async ({ file, root }) => {
+    async ({ file, root, limit, query }) => {
       const started = Date.now();
       const ws = getWorkspace(root);
       await ws.ensureIndexed();
-      const res = symbolOutline(ws.symbolStore, { file });
+      const res = symbolOutline(ws.symbolStore, { file, limit, query });
       safeRecord(ws.telemetryStore, {
         tool: 'symbol_outline',
         target: res.file,

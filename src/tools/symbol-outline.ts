@@ -1,7 +1,11 @@
 import { normalizeRelPath, type SymbolStore } from '../store/symbols.js';
 
+const DEFAULT_LIMIT = 80;
+
 export interface SymbolOutlineInput {
   file: string;
+  limit?: number;
+  query?: string;
 }
 
 export interface SymbolOutlineResult {
@@ -33,18 +37,30 @@ export function symbolOutline(
     };
   }
 
+  const query = input.query?.trim().toLowerCase();
+  const matches = query
+    ? symbols.filter((sym) =>
+        sym.qualified_name.toLowerCase().includes(query) || sym.signature.toLowerCase().includes(query),
+      )
+    : symbols;
+  const limit = input.limit ?? DEFAULT_LIMIT;
+  const visible = matches.slice(0, limit);
   const lines = [`${file} (${meta.line_count}L):`];
-  for (const sym of symbols) {
+  if (matches.length === 0) lines.push('(no matching symbols)');
+  for (const sym of visible) {
     const indent = sym.parent_id ? '  ' : '';
     const exp = sym.is_exported ? 'exported ' : '';
     lines.push(
       `${indent}L${sym.start_line}-L${sym.end_line} [${exp}${sym.kind}] ${sym.qualified_name} — ${sym.signature}`,
     );
   }
+  if (matches.length > visible.length) {
+    lines.push(`... (${matches.length - visible.length} symbols omitted; refine query or increase limit)`);
+  }
 
   return {
     file,
-    symbol_count: symbols.length,
+    symbol_count: matches.length,
     content: lines.join('\n'),
   };
 }

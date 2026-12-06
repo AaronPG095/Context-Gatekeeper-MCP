@@ -6,6 +6,7 @@ import { compressGit } from './rules/git.js';
 import { compressGo } from './rules/go.js';
 import { compressNodeTest } from './rules/node-test.js';
 import { compressPytest } from './rules/pytest.js';
+import { compressSearch } from './rules/search.js';
 import { compressTsc } from './rules/tsc.js';
 import { compressVitest } from './rules/vitest.js';
 
@@ -18,6 +19,7 @@ export type CompressorRuleName =
   | 'tsc'
   | 'eslint'
   | 'pytest'
+  | 'search'
   | 'generic';
 
 export interface CompressedOutput {
@@ -88,10 +90,14 @@ function stripQuotedArgs(segment: string): string {
 }
 
 const GIT_PREFIX_RE =
-  /\bgit(?:\.exe)?(?:\s+(?:--no-pager|-c\s+\S+|-C\s+\S+|--git-dir(?:=\S+|\s+\S+)|--work-tree(?:=\S+|\s+\S+)))*\s+(?:diff|status|log)\b/;
+  /^(?:\S*[/\\])?git(?:\.exe)?(?:\s+(?:--no-pager|-c\s+\S+|--git-dir(?:=\S+|\s+\S+)|--work-tree(?:=\S+|\s+\S+)))*\s+(diff|status|log|grep)\b/;
 
 function matchSegmentRule(segment: string): Exclude<CompressorRuleName, 'generic'> | null {
   const lower = stripQuotedArgs(segment).trim().toLowerCase();
+  const gitSubcommand = GIT_PREFIX_RE.exec(lower)?.[1];
+  if (/^(?:\S*[/\\])?(?:rg(?:\.exe)?|select-string)(?=\s|$)/.test(lower) || gitSubcommand === 'grep') {
+    return 'search';
+  }
   if (/\bdotnet\s+(?:build|test|restore|publish)\b/.test(lower)) {
     return 'dotnet';
   }
@@ -104,7 +110,7 @@ function matchSegmentRule(segment: string): Exclude<CompressorRuleName, 'generic
   if (/\bgo(?:\.exe)?\s+(?:test|vet|build)\b/.test(lower)) {
     return 'go';
   }
-  if (GIT_PREFIX_RE.test(lower)) {
+  if (gitSubcommand) {
     return 'git';
   }
   if (/\b(?:tsc|(?:npm|pnpm)(?:\.cmd)?\s+run\s+typecheck|node(?:\.exe)?\s+\S*typescript[/\\]bin[/\\]tsc)\b/.test(lower)) {
@@ -149,6 +155,10 @@ export function compressOutput(
   exitCode: number,
 ): CompressedOutput {
   const rule = selectRule(command);
+  const rawClean = exitCode === 0
+    ? lines.map((line) => line.text.trimEnd()).filter((line) => line.trim()).join('\n')
+    : undefined;
+  const maxChars = rawClean !== undefined && rawClean.length <= 8_000 ? rawClean.length : undefined;
   let result: CompressedOutput;
   switch (rule) {
     case 'dotnet':
@@ -175,19 +185,15 @@ export function compressOutput(
     case 'pytest':
       result = { rule, summary: compressPytest(lines, exitCode) };
       break;
+    case 'search':
+      return { rule, summary: compressSearch(lines, exitCode, maxChars) };
     case 'generic':
       result = { rule, summary: compressGeneric(lines, exitCode) };
       break;
   }
 
-  if (exitCode === 0) {
-    const rawNonEmpty = lines.map((l) => l.text.trimEnd()).filter((t) => t.trim().length > 0);
-    if (rawNonEmpty.length > 0 && rawNonEmpty.length <= 25) {
-      const rawClean = rawNonEmpty.join('\n');
-      if (rawClean.length <= 1_500 && result.summary.length > rawClean.length) {
-        return { rule: result.rule, summary: rawClean };
-      }
-    }
+  if (rawClean !== undefined && maxChars !== undefined && result.summary.length > maxChars) {
+    return { rule, summary: rawClean };
   }
 
   return result;

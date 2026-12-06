@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import { selectRule } from '../compress/registry.js';
 import { getCacheDir, openDatabase } from './db.js';
 
 export type ToolName =
@@ -22,6 +23,7 @@ export interface RecordToolEventInput {
 
 export interface StatsOptions {
   sinceMs?: number;
+  suggestions?: boolean;
 }
 
 export interface ToolStatsRow {
@@ -51,6 +53,7 @@ export interface HeavyCallRow {
   target: string;
   baselineTokens: number;
   returnedTokens: number;
+  returnedChars: number;
   durationMs: number;
   createdAt: number;
 }
@@ -83,6 +86,22 @@ export interface AggregateStatsSummary {
   genericCalls: number;
   byTool: ToolStatsRow[];
   byRule: RuleStatsRow[];
+  topHeavyCalls: HeavyCallRow[];
+  suggestions?: StatsSuggestions;
+}
+
+interface ArtifactSuggestion {
+  id: string;
+  command: string;
+  cwd: string;
+  raw_bytes: number;
+  summary_bytes: number;
+  created_at: number;
+}
+
+interface StatsSuggestions {
+  genericCommands: Array<{ command: string; calls: number; summary_bytes: number }>;
+  inflatedArtifacts: ArtifactSuggestion[];
   topHeavyCalls: HeavyCallRow[];
 }
 
@@ -230,6 +249,7 @@ export class TelemetryStore {
       target: row.target,
       baselineTokens: estimateTokens(row.baseline_chars),
       returnedTokens: estimateTokens(row.returned_chars),
+      returnedChars: row.returned_chars,
       durationMs: row.duration_ms,
       createdAt: row.created_at,
     }));
@@ -279,6 +299,8 @@ export function aggregateStats(
   options: StatsOptions = {},
 ): AggregateStatsSummary {
   const repos: RepoStatsSummary[] = [];
+  const genericCommands = new Map<string, StatsSuggestions['genericCommands'][number]>();
+  const inflatedArtifacts: ArtifactSuggestion[] = [];
 
   for (const dbPath of dbPaths) {
     if (!existsSync(dbPath)) continue;
@@ -286,6 +308,31 @@ export function aggregateStats(
     try {
       const store = new TelemetryStore(db);
       repos.push(store.getSummary(dbPath, options));
+      if (options.suggestions) {
+        const artifacts = db.prepare(
+          `SELECT id, command, cwd, raw_bytes, summary_bytes, created_at, rule, summary_text
+           FROM artifacts
+           WHERE created_at >= ?`,
+        ).iterate(options.sinceMs ?? 0) as Iterable<ArtifactSuggestion & {
+          rule: string | null;
+          summary_text: string;
+        }>;
+        for (const { rule, summary_text, ...artifact } of artifacts) {
+          if (artifact.summary_bytes > artifact.raw_bytes) inflatedArtifacts.push(artifact);
+          const currentRule = rule ?? selectRule(artifact.command);
+          // Legacy artifacts predate the search rule and can have headerless summaries.
+          const generic = currentRule === 'generic' || (rule === null &&
+            (currentRule === 'search' || /^\[generic(?::json)?\] exit=/.test(summary_text)));
+          if (!generic) continue;
+
+          const totals = genericCommands.get(artifact.command) ?? {
+            command: artifact.command, calls: 0, summary_bytes: 0,
+          };
+          totals.calls += 1;
+          totals.summary_bytes += artifact.summary_bytes;
+          genericCommands.set(artifact.command, totals);
+        }
+      }
     } finally {
       db.close();
     }
@@ -364,7 +411,7 @@ export function aggregateStats(
     })
     .sort((a, b) => b.calls - a.calls || a.rule.localeCompare(b.rule));
 
-  allHeavy.sort((a, b) => b.returnedTokens - a.returnedTokens || b.createdAt - a.createdAt);
+  allHeavy.sort((a, b) => b.returnedChars - a.returnedChars || b.createdAt - a.createdAt);
 
   const calls = repos.reduce((sum, r) => sum + r.calls, 0);
   const baselineChars = repos.reduce((sum, r) => sum + r.baselineChars, 0);
@@ -387,6 +434,17 @@ export function aggregateStats(
     byTool,
     byRule,
     topHeavyCalls: allHeavy.slice(0, 8),
+    ...(options.suggestions && {
+      suggestions: {
+        genericCommands: [...genericCommands.values()]
+          .sort((a, b) => b.summary_bytes - a.summary_bytes || a.command.localeCompare(b.command))
+          .slice(0, 5),
+        inflatedArtifacts: inflatedArtifacts.sort((a, b) =>
+          (b.summary_bytes - b.raw_bytes) - (a.summary_bytes - a.raw_bytes) || b.created_at - a.created_at,
+        ),
+        topHeavyCalls: allHeavy.slice(0, 5),
+      },
+    }),
   };
 }
 
@@ -500,4 +558,22 @@ export function formatStatsReport(summary: AggregateStatsSummary): string {
   }
 
   return lines.join('\n');
+}
+
+export function formatStatsSuggestions(suggestions: StatsSuggestions): string {
+  const { genericCommands, inflatedArtifacts, topHeavyCalls } = suggestions;
+  const sections = [
+    ['Top Generic Commands (summary bytes)', genericCommands.map(
+      (row) => `${row.command} | ${row.summary_bytes} bytes across ${row.calls} artifacts`,
+    )],
+    ['Inflated Artifacts', inflatedArtifacts.map(
+      (row) => `${row.id} [${basename(row.cwd)}] ${row.command} | ${row.raw_bytes} -> ${row.summary_bytes} bytes`,
+    )],
+    ['Top Heavy Calls (returned characters)', topHeavyCalls.map(
+      (row) => `[${row.repo}] ${row.tool} (${row.target}) | ${row.returnedChars} characters`,
+    )],
+  ] as const;
+  return sections.map(([title, rows]) =>
+    [`${title}:`, ...(rows.length ? rows.map((row) => `  - ${row}`) : ['  (none)'])].join('\n'),
+  ).join('\n\n');
 }

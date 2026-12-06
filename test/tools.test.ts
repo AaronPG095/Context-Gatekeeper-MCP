@@ -13,6 +13,35 @@ describe('runCompact + fetchChunk integration', () => {
     }
   });
 
+  it('caps default line ranges by characters and preserves exact lines with an explicit override', () => {
+    const db = openDatabase(':memory:');
+    dbs.push(db);
+    const store = new ArtifactStore(db);
+    const rows = ['x'.repeat(4_000), 'y'.repeat(4_000), 'needle ' + 'z'.repeat(8_000)];
+    const artifact = store.saveArtifact({
+      command: 'sample',
+      cwd: '.',
+      exitCode: 0,
+      durationMs: 0,
+      lines: rows.map((text) => ({ stream: 'stdout', text })),
+      summaryText: '',
+    });
+    const range = { artifact_id: artifact.id, line_range: '1-3' };
+    const capped = fetchChunk(store, range);
+    expect(capped).toMatchObject({ returned_lines: 1, truncated: true });
+    expect(capped.content.length).toBeLessThanOrEqual(8_000);
+    expect(capped.content).toContain(` L1: ${rows[0]}\n`);
+    expect(capped.content).toContain('L2-L3 omitted');
+    expect(fetchChunk(store, { ...range, line_range: '3-3' })).toMatchObject({
+      returned_lines: 0, truncated: true, content: expect.stringContaining('L3-L3 omitted'),
+    });
+    const exact = fetchChunk(store, { ...range, max_lines: 3 });
+    expect(exact.content).toBe(rows.map((text, index) => ` L${index + 1}: ${text}`).join('\n'));
+    expect(exact.truncated).toBeUndefined();
+    expect(fetchChunk(store, { artifact_id: artifact.id, query: 'needle' }).content).toContain(rows[2]);
+    expect(fetchChunk(store, { artifact_id: artifact.id }).content).toContain(rows[2]);
+  });
+
   it('executes a real command and retrieves exact chunks via query and line_range', async () => {
     const db = openDatabase(':memory:');
     dbs.push(db);
