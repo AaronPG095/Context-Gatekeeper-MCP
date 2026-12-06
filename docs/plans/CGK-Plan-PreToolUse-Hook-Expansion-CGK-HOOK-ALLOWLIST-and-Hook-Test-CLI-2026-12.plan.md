@@ -1,7 +1,7 @@
 ---
 title: Plan - Feature: PreToolUse Hook Expansion CGK_HOOK_ALLOWLIST and Hook Test CLI
 ticket: local://CGK:CGK-Plan-PreToolUse-Hook-Expansion-CGK-HOOK-ALLOWLIST-and-Hook-Test-CLI-2026-12
-status: in-progress
+status: shipped
 priority: 
 state: 
 due: 
@@ -19,6 +19,7 @@ reviewVerdict: pass
 reviewSession: 3305ff80-8d5d-478b-a668-63f1ce5bffbb
 baseBranch: main
 reviewFingerprint: 57d051242f86f8b5e23f7db5d3af6c52e7c56795be9235b13c6d8bbccea30e85
+pr: https://github.com/AaronPG095/Context-Gatekeeper-MCP/pull/37
 ---
 # PreToolUse Hook Expansion CGK_HOOK_ALLOWLIST and Hook Test CLI
 
