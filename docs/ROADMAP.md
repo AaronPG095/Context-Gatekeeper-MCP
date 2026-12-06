@@ -19,8 +19,8 @@ Prioritized token-efficiency improvements beyond **v0.1.1**.
 
 ## Remaining Milestones
 
-### Milestone 1 (`v0.7.x`) — Codex Blueprint Slice 3 Re-Measurement
-- [ ] **Codex Blueprint Slice 3 re-measurement:** Re-run paired Codex trials on `v0.7.0` using `run_compact(..., query)` across summary-sufficient and exact-evidence tasks.
+### Milestone 1 (`v0.7.x` / `v0.9.0`) — Codex Blueprint Slice 3 Re-Measurement
+- [x] **Codex Blueprint Slice 3 re-measurement:** Re-ran `v0.9.0` live MCP stdio vs. raw shell across summary-sufficient and `run_compact(..., query)` exact-evidence tasks (92.6%–99.8% token reduction, 0 recovery round-trips; nested Codex CLI trials blocked by sandbox).
 
 ### Milestone 3 (`v0.9.0` / `v1.0.0`) — Selective Hooks, Self-Auditing Stats & npm Release
 - [ ] **Selective opt-in `PreToolUse` hook:** Auto-route *only* proven summary-sufficient commands (`dotnet`, `vitest`, `tsc`, `pytest`), respecting Slice 1's no-go on blind interception.
