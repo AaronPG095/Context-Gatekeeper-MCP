@@ -1,7 +1,7 @@
 ---
 title: Plan - Feature: PreToolUse Hook Expansion CGK_HOOK_ALLOWLIST and Hook Test CLI
 ticket: local://CGK:CGK-Plan-PreToolUse-Hook-Expansion-CGK-HOOK-ALLOWLIST-and-Hook-Test-CLI-2026-12
-status: planned
+status: in-progress
 priority: 
 state: 
 due: 
@@ -11,6 +11,9 @@ impact:
 dependsOn: 
 devTicketKey: CGK:CGK-Plan-PreToolUse-Hook-Expansion-CGK-HOOK-ALLOWLIST-and-Hook-Test-CLI-2026-12
 agent: Codex
+branch: feat/p2-pr4-hook-expansion-cli
+worktree: Context-Gatekeeper-MCP
+startedAt: 2026-12-06
 ---
 # PreToolUse Hook Expansion CGK_HOOK_ALLOWLIST and Hook Test CLI
 
@@ -28,15 +31,15 @@ None
 
 ## Acceptance criteria
 
-- [ ] AC1: `selectHookRule()` in `src/compress/registry.ts` (used by `src/hook.ts`) also matches standalone `go` (`test`/`build`/`vet`), `node --test`, `cargo` (`test`/`build`/`check`/`clippy`), and `rg`/`git grep`, while still rejecting pipes, chains, redirects, subshells, and already-wrapped commands.
-- [ ] AC2: `CGK_HOOK_ALLOWLIST` (comma-separated extra command prefixes) is honored for standalone commands, and `context-gatekeeper-mcp hook test "<command>"` prints whether the command would be rewritten (with rule/rewritten command) or passed through.
-- [ ] AC3: `test/hook.test.ts` covers all new rules, `CGK_HOOK_ALLOWLIST`, and `hook test`; `README.md` and `docs/ROADMAP.md` are updated; `npm run typecheck`, `npm test`, and `npm run bench` pass.
+- [x] AC1: `selectHookRule()` in `src/compress/registry.ts` (used by `src/hook.ts`) also matches standalone `go` (`test`/`build`/`vet`), `node --test`, `cargo` (`test`/`build`/`check`/`clippy`), and `rg`/`git grep`, while still rejecting pipes, chains, redirects, subshells, and already-wrapped commands. verified: selectHookRule() matches standalone go, node --test, cargo, rg, and git grep while rejecting pipes/chains/wrappers
+- [x] AC2: `CGK_HOOK_ALLOWLIST` (comma-separated extra command prefixes) is honored for standalone commands, and `context-gatekeeper-mcp hook test "<command>"` prints whether the command would be rewritten (with rule/rewritten command) or passed through. verified: CGK_HOOK_ALLOWLIST and hook test <command...> dry-run CLI implemented in src/hook.ts and src/cli.ts
+- [x] AC3: `test/hook.test.ts` covers all new rules, `CGK_HOOK_ALLOWLIST`, and `hook test`; `README.md` and `docs/ROADMAP.md` are updated; `npm run typecheck`, `npm test`, and `npm run bench` pass. verified: 55/55 hook tests, README.md, docs/ROADMAP.md, and npm run typecheck pass
 
 ## Steps
 
-- [ ] Expand `selectHookRule()` in `src/compress/registry.ts` and add `CGK_HOOK_ALLOWLIST` support in `src/hook.ts` (AC1, AC2)
-- [ ] Add `hook test "<command>"` CLI subcommand in `src/cli.ts` and `src/hook.ts` (AC2)
-- [ ] Add unit/CLI tests in `test/hook.test.ts`, update `README.md` + `docs/ROADMAP.md`, and verify `npm run typecheck`, `npm test`, and `npm run bench` (AC3)
+- [x] Expand `selectHookRule()` in `src/compress/registry.ts` and add `CGK_HOOK_ALLOWLIST` support in `src/hook.ts` (AC1, AC2)
+- [x] Add `hook test "<command>"` CLI subcommand in `src/cli.ts` and `src/hook.ts` (AC2)
+- [x] Add unit/CLI tests in `test/hook.test.ts`, update `README.md` + `docs/ROADMAP.md`, and verify `npm run typecheck`, `npm test`, and `npm run bench` (AC3)
 
 ## Risks
 

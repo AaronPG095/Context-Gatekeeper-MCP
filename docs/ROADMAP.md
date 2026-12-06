@@ -32,6 +32,13 @@ Prioritized token-efficiency improvements beyond **v0.1.1**.
   - [x] PR 4 added the installed-tarball and MCP stdio release gates.
 - [ ] **Public `v1.0.0` npm release:** Publish `context-gatekeeper-mcp` for zero-clone `npx -y context-gatekeeper-mcp` usage (`v1.0.0` release prep & `.github/workflows/publish.yml` merged; awaiting `npm login` / `NPM_TOKEN` publish).
 
+### Phase 2 — Follow-up Improvements
+
+- [x] PR 1 fixed the Node 22.5.0 CI matrix and added the Cargo compressor.
+- [x] PR 2 expanded CI benchmark coverage to nine of ten compressors.
+- [x] PR 3 added worktree-aware stats and the `--rule` and `--limit` filters.
+- [x] PR 4 expanded the PreToolUse hook, added `CGK_HOOK_ALLOWLIST`, and added the `hook test` dry run.
+
 ---
 
 ## Workflow & Prompt-Cache Principles
