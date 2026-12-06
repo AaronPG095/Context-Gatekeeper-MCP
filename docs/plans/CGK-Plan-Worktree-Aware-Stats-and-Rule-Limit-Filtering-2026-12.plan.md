@@ -1,7 +1,7 @@
 ---
 title: Plan - Feature: Worktree-Aware Stats and Rule Limit Filtering
 ticket: local://CGK:CGK-Plan-Worktree-Aware-Stats-and-Rule-Limit-Filtering-2026-12
-status: in-progress
+status: shipped
 priority: 
 state: 
 due: 
@@ -19,6 +19,7 @@ reviewVerdict: pass
 reviewSession: f35f2d71-1808-49a8-bb6f-e3782e932de9
 baseBranch: main
 reviewFingerprint: ccb2993c2e0cc785ae26a7ba41775f4544bd380d12ae87f8e530d61b137ae13e
+pr: https://github.com/AaronPG095/Context-Gatekeeper-MCP/pull/36
 ---
 # Worktree-Aware Stats and Rule Limit Filtering
 
