@@ -89,6 +89,15 @@ async function runStatsCli(
   }
 }
 
+function quoteRunArg(arg: string): string {
+  const isWindows = process.platform === 'win32';
+  const plainArg = isWindows ? /^[\w./\\:@+=,-]+$/ : /^[\w./:@+=,-]+$/;
+  if (plainArg.test(arg)) return arg;
+  return isWindows
+    ? `'${arg.replace(/'/g, "''")}'`
+    : `'${arg.replace(/'/g, "'\"'\"'")}'`;
+}
+
 async function runCliProxy(
   subcommand: string,
   args: string[],
@@ -121,14 +130,21 @@ async function runCliProxy(
 
   try {
     if (subcommand === 'run') {
-      const command = args.join(' ').trim();
-      if (!command) {
+      const command = args.length > 1
+        ? args.map(quoteRunArg).join(' ')
+        : args[0] ?? '';
+      if (!command.trim()) {
         printHelp();
         process.exitCode = 1;
         return;
       }
       const started = Date.now();
-      const res = await runCompact(store, { command, cwd: rootDir });
+      const res = await runCompact(store, {
+        command,
+        cwd: rootDir,
+        // Windows PowerShell's native argument binder can drop empty arguments and quotes.
+        argv: process.platform === 'win32' && args.length > 1 ? args : undefined,
+      });
       const header = `artifact_id=${res.artifact_id} exit=${res.exit_code} rule=${res.rule}`;
       console.log(header);
       console.log(res.summary);

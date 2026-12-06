@@ -30,6 +30,28 @@ export interface CompressedOutput {
 const SHELL_GLUE_RE =
   /^(?:cd|set-location|push-location|pop-location|pushd|popd|true|exit(?:\s+\$?\w+)?|stop-process|start-sleep)\b/i;
 const ENV_ASSIGN_RE = /^(?:\$env:\w+\s*=|(?:set|export)\s+\w+=)/i;
+const SHELL_SYNTAX_RE = /[;|><`&\r\n]|\$\(/;
+
+type HookRule = 'dotnet' | 'vitest' | 'tsc' | 'pytest';
+
+const HOOK_COMMANDS: ReadonlyArray<readonly [HookRule, RegExp]> = [
+  ['dotnet', /^dotnet\s+(?:build|test|restore|publish)(?=\s|$)/i],
+  ['vitest', /^(?:(?:npx|pnpm\s+exec|npm\s+exec)(?:\s+(?:--no-install|-y))?\s+)?vitest(?=\s|$)/i],
+  ['tsc', /^(?:(?:npx|pnpm\s+exec|npm\s+exec)(?:\s+(?:--no-install|-y))?\s+)?tsc(?=\s|$)/i],
+  ['vitest', /^node(?:\s+--[\w=-]+)*\s+\S*vitest[/\\]+vitest\.mjs(?=\s|$)/i],
+  ['tsc', /^node(?:\s+--[\w=-]+)*\s+\S*typescript[/\\]+bin[/\\]+tsc(?=\s|$)/i],
+  ['pytest', /^pytest(?=\s|$)/i],
+];
+
+function matchHookRule(command: string): HookRule | undefined {
+  return HOOK_COMMANDS.find(([, pattern]) => pattern.test(command))?.[0];
+}
+
+/** Automatic rewrites require a supported standalone command. */
+export function selectHookRule(command: string): HookRule | undefined {
+  const trimmed = command.trim();
+  return SHELL_SYNTAX_RE.test(trimmed) ? undefined : matchHookRule(trimmed);
+}
 
 function unwrapShellInvocation(command: string): string {
   const shellPrefix = /^\s*(?:powershell(?:\.exe)?\s+(?:[^\s"';&|]+\s+)*?-(?:command|c)|cmd(?:\.exe)?\s+\/c)\s+/i;
@@ -105,14 +127,18 @@ const GIT_PREFIX_RE =
 
 function matchSegmentRule(segment: string): Exclude<CompressorRuleName, 'generic'> | null {
   const lower = stripQuotedArgs(segment).trim().toLowerCase();
+  if (SHELL_SYNTAX_RE.test(lower)) return null;
+  const explicitCommand = lower
+    .replace(/^(?:\S*[/\\])?(dotnet|node|vitest|tsc|pytest)(?:\.exe|\.cmd)?(?=\s|$)/, '$1')
+    .replace(/^(?:npm|pnpm)(?:\.cmd)?\s+exec\s+--\s+(?=(?:vitest|tsc)(?:\s|$))/, '')
+    .replace(/^python(?:3|\.exe)?\s+-m\s+(?=pytest(?:\s|$))/, '');
+  const hookRule = matchHookRule(explicitCommand);
+  if (hookRule) return hookRule;
   const gitSubcommand = GIT_PREFIX_RE.exec(lower)?.[1];
   if (/^(?:\S*[/\\])?(?:rg(?:\.exe)?|select-string)(?=\s|$)/.test(lower) || gitSubcommand === 'grep') {
     return 'search';
   }
-  if (/\bdotnet\s+(?:build|test|restore|publish)\b/.test(lower)) {
-    return 'dotnet';
-  }
-  if (/\b(?:vitest|(?:npm|pnpm)(?:\.cmd)?\s+(?:test|run\s+test))\b/.test(lower)) {
+  if (/^(?:npm|pnpm)(?:\.cmd)?\s+(?:test|run\s+test)(?=\s|$)/.test(lower)) {
     return 'vitest';
   }
   if (/\bnode(?:\.exe)?\b[^\n]*\s--test\b/.test(lower)) {
@@ -124,14 +150,11 @@ function matchSegmentRule(segment: string): Exclude<CompressorRuleName, 'generic
   if (gitSubcommand) {
     return 'git';
   }
-  if (/\b(?:tsc|(?:npm|pnpm)(?:\.cmd)?\s+run\s+typecheck|node(?:\.exe)?\s+\S*typescript[/\\]bin[/\\]tsc)\b/.test(lower)) {
+  if (/^(?:npm|pnpm)(?:\.cmd)?\s+run\s+typecheck(?=\s|$)/.test(lower)) {
     return 'tsc';
   }
   if (/\b(?:eslint|biome|(?:npm|pnpm)(?:\.cmd)?\s+run\s+lint)\b/.test(lower)) {
     return 'eslint';
-  }
-  if (/\bpytest\b/.test(lower)) {
-    return 'pytest';
   }
   return null;
 }
