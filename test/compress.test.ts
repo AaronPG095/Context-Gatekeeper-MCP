@@ -15,6 +15,63 @@ describe('stripAnsi', () => {
 });
 
 describe('compressOutput', () => {
+  it('classifies search commands and reports no-match exits without diagnostics', () => {
+    for (const command of ['rg -n error', 'git --no-pager grep error', 'Select-String error *.ts']) {
+      expect(compressOutput(command, [{ stream: 'stdout', text: ' ' }], 1)).toEqual({
+        rule: 'search',
+        summary: '[search] exit=1 (0 matches)',
+      });
+    }
+    expect(selectRule('rg error; git status')).toBe('generic');
+    expect(selectRule('echo "git grep error"')).toBe('generic');
+    const result = compressOutput('git grep error', [
+      { stream: 'stdout', text: 'src/a.ts:error in source' },
+      { stream: 'stderr', text: 'warning: search diagnostic' },
+    ], 2);
+    expect(result.summary).toContain('src/a.ts:');
+    expect(result.summary).toContain('Diagnostics:\nwarning: search diagnostic');
+    expect(result.summary.match(/error in source/g)).toHaveLength(1);
+  });
+
+  it('groups search output and caps matches by file, total, and line length', () => {
+    const lines = Array.from({ length: 42 }, (_, index) => {
+      const file = (index % 7) + 1;
+      const match = Math.floor(index / 7) + 1;
+      return { stream: 'stdout' as const, text: `C:\\repo\\f${file}.ts:${match}:error ${'x'.repeat(250)}` };
+    });
+    const { summary } = compressOutput('rg -n error', lines, 0);
+    const outputLines = summary.split('\n');
+    expect(outputLines[1]).toBe('C:\\repo\\f1.ts:');
+    expect(outputLines[7]).toBe('C:\\repo\\f2.ts:');
+    expect(outputLines.filter((line) => /^  \d+:error/.test(line))).toHaveLength(30);
+    expect(outputLines.every((line) => line.length <= 180)).toBe(true);
+    expect(summary).toContain('(12 matches omitted; use fetch_chunk)');
+    expect(summary).not.toContain('Diagnostics');
+
+    const tinyMatches = Array.from({ length: 6 }, (_, index) => ({
+      stream: 'stdout' as const, text: `a:${index + 1}:x`,
+    }));
+    expect(compressOutput('rg x', tinyMatches, 0).summary.split('\n')).toEqual(
+      tinyMatches.slice(0, 5).map((line) => line.text),
+    );
+  });
+
+  it('prevents inflation through exactly 8,000 clean characters, including over 25 lines', () => {
+    const lines = Array.from({ length: 30 }, (_, index) => ({
+      stream: 'stdout' as const,
+      text: index === 29 ? 'x'.repeat(8_000 - 29 * 2) : 'x',
+    }));
+    const raw = lines.map((line) => line.text).join('\n');
+    expect(raw).toHaveLength(8_000);
+    const diagnostic = [{ stream: 'stdout' as const, text: `error ${'y'.repeat(7_994)}` }];
+    expect(compressOutput('custom-cli', diagnostic, 0).summary).toBe(diagnostic[0].text);
+    const manyShort = lines.map((line, index) => ({ ...line, text: String(index) }));
+    expect(compressOutput('custom-cli', manyShort, 0).summary).toBe(
+      manyShort.map((line) => line.text).join('\n'),
+    );
+    expect(compressOutput('custom-cli', [], 0).summary).toBe('');
+  });
+
   it('compresses dotnet build while preserving errors and deduping warnings', () => {
     const fixture = createDotnetBuildFixture();
     const res = compressOutput(fixture.command, fixture.lines, fixture.exitCode);

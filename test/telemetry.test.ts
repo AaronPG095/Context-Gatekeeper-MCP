@@ -8,6 +8,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { encode } from 'gpt-tokenizer/encoding/o200k_base';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createGatekeeperServer } from '../src/server.js';
+import { ArtifactStore } from '../src/store/artifacts.js';
 import { getCacheDir, getDefaultDbPath, openDatabase } from '../src/store/db.js';
 import {
   TelemetryStore,
@@ -33,6 +34,70 @@ afterEach(() => {
 });
 
 describe('TelemetryStore and stats aggregation', () => {
+  it('reports ranked suggestions across cached databases and honors days and JSON', async () => {
+    const cacheDir = makeTempDir('cgk-suggestions-');
+    const paths = ['a.db', 'b.db'].map((file) => join(cacheDir, file));
+    const stale = Date.now() - 10 * 86_400_000;
+    for (const [index, path] of paths.entries()) {
+      const db = openDatabase(path);
+      try {
+        const artifacts = new ArtifactStore(db);
+        const telemetry = new TelemetryStore(db);
+        const save = (command: string, size: number, rule?: string) => artifacts.saveArtifact({
+          command, cwd: cacheDir, exitCode: 0, durationMs: 1, rule,
+          lines: [{ stream: 'stdout', text: 'x'.repeat(120) }],
+          summaryText: 'x'.repeat(size),
+        });
+
+        save('custom shared', 90, 'generic');
+        for (let rank = 0; rank < 3; rank++) {
+          save(`custom ${index}-${rank}`, 160 - index - rank * 2, 'generic');
+          telemetry.recordEvent({
+            tool: 'fetch_chunk', target: `${index}-${rank}`,
+            baselineChars: 2000, returnedChars: 1000 + index + rank * 2, durationMs: 1,
+          });
+        }
+        save('rg legacy', 175);
+        save('rg current', 500, 'search');
+        const old = save('custom old', 999, 'generic');
+        db.prepare('UPDATE artifacts SET created_at = ? WHERE id = ?').run(stale, old.id);
+        telemetry.recordEvent({
+          tool: 'read_symbol', target: 'old', baselineChars: 9000,
+          returnedChars: 9000, durationMs: 1, createdAt: stale,
+        });
+      } finally {
+        db.close();
+      }
+    }
+
+    const cliPath = resolve('dist/src/cli.js');
+    const options = { env: { ...process.env, CGK_CACHE_DIR: cacheDir } };
+    const { stdout } = await execFileAsync(
+      process.execPath, [cliPath, 'stats', '--suggestions', '--days', '1', '--json'], options,
+    );
+    const suggestions = JSON.parse(stdout) as NonNullable<ReturnType<typeof aggregateStats>['suggestions']>;
+    expect(suggestions.genericCommands).toEqual([
+      { command: 'rg legacy', calls: 2, summary_bytes: 350 },
+      { command: 'custom shared', calls: 2, summary_bytes: 180 },
+      { command: 'custom 0-0', calls: 1, summary_bytes: 160 },
+      { command: 'custom 1-0', calls: 1, summary_bytes: 159 },
+      { command: 'custom 0-1', calls: 1, summary_bytes: 158 },
+    ]);
+    expect(suggestions.inflatedArtifacts).toHaveLength(10);
+    expect(suggestions.inflatedArtifacts[0].command).toBe('rg current');
+    expect(suggestions.inflatedArtifacts.every((row) => row.summary_bytes > row.raw_bytes)).toBe(true);
+    expect(suggestions.topHeavyCalls.map((row) => row.returnedChars)).toEqual([1005, 1004, 1003, 1002, 1001]);
+
+    const { stdout: report } = await execFileAsync(
+      process.execPath, [cliPath, '--db', paths[0], 'stats', '--suggestions'], options,
+    );
+    expect(report).toContain('Top Generic Commands');
+    expect(report).toContain('custom old | 999 bytes');
+    expect(report).not.toContain('custom 1-0');
+    expect(report).toContain('Inflated Artifacts');
+    expect(report).toContain('Top Heavy Calls');
+  });
+
   it('records meta root_dir, filters by sinceMs, and computes token savings', () => {
     const dir = makeTempDir('cgk-telemetry-');
     const dbPath = join(dir, 'repo-a.db');
@@ -159,7 +224,12 @@ describe('TelemetryStore and stats aggregation', () => {
       const schemaTokens = encode(JSON.stringify(tools)).length;
       expect(schemaTokens).toBeLessThan(900);
 
-      await client.callTool({ name: 'symbol_outline', arguments: { file: 'sample.ts' } });
+      const outline = await client.callTool({
+        name: 'symbol_outline', arguments: { file: 'sample.ts', limit: 1, query: 'helperB' },
+      });
+      const outlineText = (outline.content as Array<{ text: string }>)[0].text;
+      expect(outlineText).toContain('helperB');
+      expect(outlineText).not.toContain('helperA');
       await client.callTool({
         name: 'read_symbol',
         arguments: { file: 'sample.ts', symbol: 'helperA' },

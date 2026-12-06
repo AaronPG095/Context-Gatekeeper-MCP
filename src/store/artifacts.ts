@@ -35,6 +35,7 @@ export interface SaveArtifactInput {
   durationMs: number;
   lines: OutputLine[];
   summaryText: string;
+  rule?: string;
   maxArtifacts?: number;
 }
 
@@ -77,8 +78,8 @@ export class ArtifactStore {
     const insertArtifact = this.db.prepare(`
       INSERT INTO artifacts (
         id, command, cwd, exit_code, duration_ms,
-        raw_bytes, raw_lines, summary_bytes, summary_text, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        raw_bytes, raw_lines, summary_bytes, summary_text, rule, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const insertLine = this.db.prepare(`
       INSERT INTO artifact_lines (artifact_id, line_no, stream, text)
@@ -97,6 +98,7 @@ export class ArtifactStore {
         input.lines.length,
         summaryBytes,
         input.summaryText,
+        input.rule ?? null,
         createdAt,
       );
 

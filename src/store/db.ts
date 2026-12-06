@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
   raw_lines INTEGER NOT NULL,
   summary_bytes INTEGER NOT NULL,
   summary_text TEXT NOT NULL DEFAULT '',
+  rule TEXT,
   created_at INTEGER NOT NULL
 );
 
@@ -184,6 +185,9 @@ export function openDatabase(dbPath: string = getDefaultDbPath()): DatabaseSync 
     db.exec(SCHEMA_SQL);
     if (!hasColumn('artifacts', 'summary_text')) {
       db.exec("ALTER TABLE artifacts ADD COLUMN summary_text TEXT NOT NULL DEFAULT '';");
+    }
+    if (!hasColumn('artifacts', 'rule')) {
+      db.exec('ALTER TABLE artifacts ADD COLUMN rule TEXT;');
     }
     if (!hasColumn('files', 'ast_version')) {
       db.exec('ALTER TABLE files ADD COLUMN ast_version INTEGER NOT NULL DEFAULT 0;');

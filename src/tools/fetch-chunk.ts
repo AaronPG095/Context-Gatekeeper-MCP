@@ -1,6 +1,7 @@
 import type { ArtifactLineRow, ArtifactStore } from '../store/artifacts.js';
 
 export const DEFAULT_MAX_RANGE_LINES = 120;
+export const DEFAULT_MAX_RANGE_CHARS = 8_000;
 
 export interface FetchChunkInput {
   artifact_id: string;
@@ -87,7 +88,26 @@ export function fetchChunk(
     rows = store.fetchByLineRange(input.artifact_id, 1, 50);
   }
 
-  const content = formatRows(rows) + omittedNote;
+  let content = formatRows(rows) + omittedNote;
+  if (mode === 'line_range' && input.max_lines === undefined && content.length > DEFAULT_MAX_RANGE_CHARS) {
+    const formatted = rows.map(formatRow);
+    const lastLine = rows.at(-1)!.line_no;
+    let shown = 0;
+    let chars = 0;
+
+    for (const line of formatted) {
+      const nextChars = chars + line.length + Number(shown > 0);
+      if (nextChars + rangeCharNote(rows[shown].line_no, lastLine, omittedNote).length > DEFAULT_MAX_RANGE_CHARS) break;
+      chars = nextChars;
+      shown += 1;
+    }
+
+    const firstOmitted = rows[shown].line_no;
+    rows = rows.slice(0, shown);
+    const note = rangeCharNote(firstOmitted, lastLine, omittedNote);
+    content = shown > 0 ? formatted.slice(0, shown).join('\n') + note : note.trimStart();
+    truncated = true;
+  }
   return {
     artifact_id: input.artifact_id,
     total_lines: artifact.raw_lines,
@@ -96,6 +116,15 @@ export function fetchChunk(
     ...(truncated ? { truncated: true } : {}),
     content,
   };
+}
+
+function rangeCharNote(first: number, last: number, lineCapNote: string): string {
+  return `\n... (capped at ${DEFAULT_MAX_RANGE_CHARS} characters, L${first}-L${last} omitted; pass max_lines)${lineCapNote}`;
+}
+
+function formatRow(row: ArtifactLineRow): string {
+  const marker = row.isMatch ? '*' : ' ';
+  return `${marker}L${row.line_no}: ${row.text}`;
 }
 
 function formatRows(rows: ArtifactLineRow[]): string {
@@ -107,8 +136,7 @@ function formatRows(rows: ArtifactLineRow[]): string {
     if (row.line_no > prevLine + 1) {
       out.push('---');
     }
-    const marker = row.isMatch ? '*' : ' ';
-    out.push(`${marker}L${row.line_no}: ${row.text}`);
+    out.push(formatRow(row));
     prevLine = row.line_no;
   }
   return out.join('\n');

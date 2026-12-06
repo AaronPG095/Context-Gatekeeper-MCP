@@ -4,7 +4,7 @@ Prioritized token-efficiency improvements beyond **v0.1.1**.
 
 ---
 
-## Implemented (`v0.2.0` – `v0.8.0`)
+## Implemented (`v0.2.0` – `v0.9.0`)
 
 - [x] **v0.2.0:** Delta-only re-runs (`run_compact` `delta`), batched `read_symbol` (`symbols[]`), `inbound_refs`-ranked `repo_map` (`limit`), Python & Markdown indexing.
 - [x] **v0.3.0 / v0.3.1:** 1-hop dependency context (`include_deps`), `symbols_fts` search (`repo_map(query)`), `tsc` / `eslint` / `biome` / `pytest` compressors, JSON array folding.
@@ -13,6 +13,7 @@ Prioritized token-efficiency improvements beyond **v0.1.1**.
 - [x] **v0.6.0:** First-response exact-evidence retrieval (`run_compact` `query`), Windows/Codex `selectRule()` & `compressGit()` matching (`npm.cmd test`, `node .../tsc`, `git --no-pager` / `-C` / `-c`), and zero-inflation guard on clean short `exitCode === 0` outputs.
 - [x] **v0.7.0:** Dedicated `node --test` (TAP) and `go test`/`go vet`/`go build` rules, `git diff` `2,400`-char inline budget + `200`-char line cap, and GitHub Actions timestamp-prefix stripping in `generic`.
 - [x] **v0.8.0:** Git recency and inbound-reference ranking for truncated `repo_map` results, Go and Rust WASM indexing, lightweight PowerShell and XAML outlines, and docstring search via `repo_map(query)`.
+- [x] **v0.9.0:** Dedicated search compression, an 8,000-character non-inflation guard, bounded symbol outlines and line ranges, and `stats --suggestions`.
 
 ---
 
@@ -23,13 +24,13 @@ Prioritized token-efficiency improvements beyond **v0.1.1**.
 
 ### Milestone 3 (`v0.9.0` / `v1.0.0`) — Selective Hooks, Self-Auditing Stats & npm Release
 - [ ] **Selective opt-in `PreToolUse` hook:** Auto-route *only* proven summary-sufficient commands (`dotnet`, `vitest`, `tsc`, `pytest`), respecting Slice 1's no-go on blind interception.
-- [ ] **Actionable `stats --suggestions` & CI benchmark check:** Surface top `generic` fallbacks and guard against token regressions.
+- [ ] **CI benchmark check:** Guard against token regressions.
 - [ ] **Public `v1.0.0` npm release:** Publish `context-gatekeeper-mcp` for zero-clone `npx -y context-gatekeeper-mcp` usage.
 
 ---
 
 ## Workflow & Prompt-Cache Principles
 
-- **Deterministic Outputs:** Keep `AGENTS.md`, tool schemas (`546` `o200k_base` tokens), and `repo_map` output strictly deterministic (no volatile timestamps) to maximize LLM prompt-cache hit rates.
+- **Deterministic Outputs:** Keep `AGENTS.md`, tool schemas (under `900` `o200k_base` tokens), and `repo_map` output strictly deterministic (no volatile timestamps) to maximize LLM prompt-cache hit rates.
 - **Compact Plain-Text Tool Formats:** Return terse line-oriented output (`file:L5 | snippet`) rather than indented JSON.
 - **Model Tiering & Milestone Compaction:** Isolate noisy audits/reviews in lighter-model subagents and use `ticket.mjs handoff` + `/compact` between milestones.

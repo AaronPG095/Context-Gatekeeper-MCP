@@ -3,7 +3,7 @@
 A local-first **MCP server + CLI proxy** for coding agents (**Claude Code**, **OpenAI Codex**, **Google Antigravity / Gemini**, and **Cursor**) that cuts token burn by **89–97%** on verbose tool outputs and multi-file code exploration—without sacrificing accuracy.
 
 - **Zero native build dependencies on Windows:** Runs on **Node.js 22+** using built-in `node:sqlite` (FTS5) and `web-tree-sitter` (WASM).
-- **Ultra-lean tool surface:** 6 crisp tools totaling **634 `o200k_base` tokens** for the entire `tools/list` schema payload.
+- **v0.9.0:** Search output caps, bounded navigation responses, and local telemetry suggestions. The six-tool `tools/list` payload stays under **900 `o200k_base` tokens**.
 
 ---
 
@@ -12,9 +12,9 @@ A local-first **MCP server + CLI proxy** for coding agents (**Claude Code**, **O
 | Tool | Purpose | Key Inputs |
 | :--- | :--- | :--- |
 | `run_compact` | Execute command, strip ANSI/noise, index raw output in SQLite FTS5, return compact summary (or delta on repeat runs, optionally with inline `query` matches) + `artifact_id` | `command`, `cwd?`, `timeout_ms?`, `delta?`, `query?` |
-| `fetch_chunk` | Retrieve exact matching lines/stack traces from `artifact_id` via FTS5 search or line range (capped at 120 lines by default) | `artifact_id`, `query?`, `line_range?`, `context_lines?`, `max_lines?` |
+| `fetch_chunk` | Retrieve exact matching lines/stack traces from `artifact_id` via FTS5 search or line range (defaults to 120 lines and 8,000 characters for ranges) | `artifact_id`, `query?`, `line_range?`, `context_lines?`, `max_lines?` |
 | `repo_map` | Compact structural overview of indexed files & exported symbols (ranked by inbound refs) or FTS5 symbol search via `query` | `path?`, `depth?`, `limit?`, `query?`, `root?` |
-| `symbol_outline` | Classes, interfaces, functions, methods, Markdown headings, and `L<start>-L<end>` ranges (no bodies) | `file`, `root?` |
+| `symbol_outline` | Symbols, signatures, and line ranges in source order. Defaults to 80 symbols and supports case-insensitive substring filtering. | `file`, `root?`, `limit?`, `query?` |
 | `read_symbol` | Exact source body of one or more symbols (`symbol` or `symbols[]`), optionally with 1-hop callee signatures (`include_deps`) | `file`, `symbol?`, `symbols?`, `include_deps?`, `root?` |
 | `find_references` | Indexed call sites & type references across TS/JS, C#, and Python | `symbol`, `limit?`, `root?` |
 
@@ -101,8 +101,11 @@ Run `npm run bench` to reproduce synthetic benchmarks, or inspect real-world usa
 
 ```powershell
 node dist/src/cli.js stats --all --days 7
+node dist/src/cli.js stats --suggestions --days 7
 node dist/src/cli.js stats --prune
 ```
+
+`stats --suggestions` scans all cached databases by default. It shows the five generic commands with the most cumulative summary bytes, artifacts whose summaries are larger than their raw output, and the five tool calls that returned the most characters. Add `--json` for JSON output.
 
 | Scenario | Raw Tokens | Gatekeeper Tokens | Reduction | Diagnostics |
 | :--- | ---: | ---: | ---: | :---: |

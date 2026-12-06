@@ -29,7 +29,7 @@ const stripLinePrefix = (line: string): string =>
   line.trim().replace(/^L\d+:\s*/, '');
 
 const RULE_HEADER_RE =
-  /^\[(?:dotnet|vitest|node-test|go|git(?:\s+(?:diff|status|log))?|tsc|eslint|pytest|generic(?::json)?)\]\s+exit=/;
+  /^\[(?:dotnet|vitest|node-test|go|git(?:\s+(?:diff|status|log))?|tsc|eslint|pytest|search|generic(?::json)?)\]\s+exit=/;
 
 function splitSummaryBody(text: string): string[] {
   const lines = text.split('\n');
@@ -122,6 +122,7 @@ export async function runCompact(
     durationMs: result.durationMs,
     lines: result.lines,
     summaryText: compressed.summary,
+    rule: compressed.rule,
   });
 
   const deltaSummary = prev
