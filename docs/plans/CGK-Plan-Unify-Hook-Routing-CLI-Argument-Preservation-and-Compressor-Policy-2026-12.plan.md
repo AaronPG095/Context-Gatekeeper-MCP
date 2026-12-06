@@ -19,7 +19,7 @@ reviewedBy: Gemini
 reviewVerdict: pass
 reviewSession: f5c9ef3f-c696-4c25-ac04-02d03fd0f76a
 baseBranch: main
-reviewFingerprint: 71e81e00f3caa004698f004afb771573d78a01b902fd9f7c1c500483f2b3792c
+reviewFingerprint: 496dab8358dec920e9092a1714ead4ab8bbb3b92f8bc2d7d87ae6789d775dde6
 ---
 # Unify Hook Routing CLI Argument Preservation and Compressor Policy
 
@@ -63,3 +63,4 @@ Aaron approved the 4-PR phase on 2026-12-06: "Approved implement all."
 
 <!-- One line per session/review, added with `ticket.mjs log` or `ticket.mjs review` -->
 - 2026-12-06 19:50 UTC, Gemini (review: pass): Unified hook/compressor policy, CLI argv preservation, and >=25% token reduction + recovery tests verified (70/70 tests pass). [reviewer: f5c9ef3f-c696-4c25-ac04-02d03fd0f76a]
+- 2026-12-06 19:51 UTC, Gemini (review: pass): Unified hook/compressor policy, CLI argv preservation, and >=25% token reduction + recovery tests verified (70/70 tests pass). [reviewer: f5c9ef3f-c696-4c25-ac04-02d03fd0f76a]
