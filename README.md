@@ -60,7 +60,7 @@ node --no-warnings dist/src/cli.js fetch art_1a2b3c4d --query CS1002 --context 3
 Use `npx -y context-gatekeeper-mcp` (once published to npm) or replace `<path-to-context-gatekeeper-mcp>` with your clone path.
 
 ### Selective Opt-In `PreToolUse` Hook
-To auto-route **only** standalone, proven summary-sufficient commands (`dotnet`, `vitest`, `tsc`, `pytest`) without touching pipes, chains, redirects, or other commands:
+This hook auto-routes standalone `dotnet build/test/restore/publish`, `vitest`, `tsc`, `pytest`, `go test/build/vet`, `node --test`, `cargo test/build/check/clippy`, `rg`, and `git grep` commands. It passes through commands with pipes, chains, redirects, subshells, or newlines, as well as commands already wrapped by Context Gatekeeper.
 
 ```json
 {
@@ -78,6 +78,15 @@ To auto-route **only** standalone, proven summary-sufficient commands (`dotnet`,
     ]
   }
 }
+```
+
+Set `CGK_HOOK_ALLOWLIST` in the hook's environment to add comma-separated command prefixes, such as `npm test,git status`. Prefixes are case-insensitive and end at a whitespace boundary or the end of the command. The same standalone and wrapper checks apply to extra prefixes.
+
+Preview the decision and see the compressor rule and rewritten command before enabling a hook. Pass shell expressions as a single quoted argument to preview the original text.
+
+```powershell
+context-gatekeeper-mcp hook test go test ./...
+context-gatekeeper-mcp hook test 'rg pattern | head'
 ```
 
 ### Antigravity / Gemini (`~/.gemini/config/mcp_config.json`)

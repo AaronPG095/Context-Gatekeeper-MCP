@@ -1,11 +1,43 @@
 import { readFileSync } from 'node:fs';
-import { selectHookRule } from './compress/registry.js';
+import { isStandaloneHookCommand, selectHookRule, selectRule } from './compress/registry.js';
 
 const SHELL_TOOL_NAMES = new Set(['bash', 'shell', 'runcommand']);
 
-/** Returns true only for standalone, proven summary-sufficient commands. */
+function getHookRewrite(command: string) {
+  const trimmed = command.trim();
+  const builtinRule = selectHookRule(command);
+  if (!builtinRule) {
+    if (!isStandaloneHookCommand(command)) return undefined;
+    const lower = trimmed.toLowerCase();
+    const prefixes = process.env.CGK_HOOK_ALLOWLIST?.split(',') ?? [];
+    const allowed = prefixes.some((entry) => {
+      const prefix = entry.trim().toLowerCase();
+      return prefix.length > 0
+        && lower.startsWith(prefix)
+        && (lower.length === prefix.length || /\s/.test(lower[prefix.length]));
+    });
+    if (!allowed) return undefined;
+  }
+
+  return {
+    rule: builtinRule ?? selectRule(trimmed),
+    command: `context-gatekeeper-mcp run ${trimmed}`,
+  };
+}
+
+/** Returns true for standalone commands enabled by a built-in rule or the allowlist. */
 export function shouldRewriteCommand(command: string): boolean {
-  return selectHookRule(command) !== undefined;
+  return getHookRewrite(command) !== undefined;
+}
+
+/** Prints the PreToolUse hook decision without running the command. */
+export function runHookTestCli(command: string): void {
+  const rewrite = getHookRewrite(command);
+  if (rewrite) {
+    process.stdout.write(`Would rewrite (rule: ${rewrite.rule})\n${rewrite.command}\n`);
+  } else {
+    process.stdout.write('Would pass through\n');
+  }
 }
 
 /**
@@ -29,7 +61,8 @@ export function handlePreToolUseHook(rawStdin: string): string | null {
   if (!toolInput || typeof toolInput !== 'object') return null;
   const inputRecord = toolInput as Record<string, unknown>;
   const command = typeof inputRecord.command === 'string' ? inputRecord.command : '';
-  if (!shouldRewriteCommand(command)) return null;
+  const rewrite = getHookRewrite(command);
+  if (!rewrite) return null;
 
   return JSON.stringify({
     hookSpecificOutput: {
@@ -37,7 +70,7 @@ export function handlePreToolUseHook(rawStdin: string): string | null {
       permissionDecision: 'allow',
       updatedInput: {
         ...inputRecord,
-        command: `context-gatekeeper-mcp run ${command.trim()}`,
+        command: rewrite.command,
       },
     },
   });

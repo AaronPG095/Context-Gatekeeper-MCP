@@ -35,6 +35,7 @@ Usage:
   context-gatekeeper-mcp fetch <artifact_id> [--query <q>] [--range <a..b>] [--context <n>] [--max-lines <n>]
   context-gatekeeper-mcp stats [--all] [--days <n>] [--rule <name>] [--limit <n>] [--json] [--suggestions] [--prune]
   context-gatekeeper-mcp hook pre-tool-use                    Selective PreToolUse stdin/stdout JSON hook
+  context-gatekeeper-mcp hook test <command...>              Preview the PreToolUse hook decision
 `);
 }
 
@@ -244,6 +245,13 @@ async function main(): Promise<void> {
   if (sub === 'hook' && rest[1] === 'pre-tool-use') {
     const { runPreToolUseHookCli } = await import('./hook.js');
     await runPreToolUseHookCli();
+    return;
+  }
+
+  if (sub === 'hook' && rest[1] === 'test' && rest.slice(2).some((arg) => arg.trim())) {
+    const { runHookTestCli } = await import('./hook.js');
+    const args = rest.slice(2);
+    runHookTestCli(args.length === 1 ? args[0] : args.map(quoteRunArg).join(' '));
     return;
   }
 

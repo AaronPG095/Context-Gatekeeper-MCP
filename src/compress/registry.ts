@@ -34,25 +34,42 @@ const SHELL_GLUE_RE =
 const ENV_ASSIGN_RE = /^(?:\$env:\w+\s*=|(?:set|export)\s+\w+=)/i;
 const SHELL_SYNTAX_RE = /[;|><`&\r\n]|\$\(/;
 
-type HookRule = 'dotnet' | 'vitest' | 'tsc' | 'pytest';
+const WRAPPED_COMMAND_RE =
+  /^(?:(?:\S*[/\\])?(?:npx|npm|pnpm|yarn|bunx)(?:\.(?:cmd|exe|ps1))?\s+(?:\S+\s+)*)?(?:"[^"]*[/\\]|'[^']*[/\\]|["']?(?:[^\s"']*[/\\])?)context-gatekeeper-mcp(?:\.(?:cmd|exe|ps1)|@[^\s"']+)?["']?(?=\s|$)/i;
+const WRAPPED_NODE_CLI_RE =
+  /^(?:\S*[/\\])?node(?:\.exe)?(?:\s+--[\w=-]+)*\s+["']?(?:[^"']*?[/\\])?dist[/\\]src[/\\]cli\.js["']?\s+run(?=\s|$)/i;
+
+type HookRule = 'dotnet' | 'vitest' | 'tsc' | 'pytest' | 'go' | 'node-test' | 'cargo' | 'search';
 
 const HOOK_COMMANDS: ReadonlyArray<readonly [HookRule, RegExp]> = [
   ['dotnet', /^dotnet\s+(?:build|test|restore|publish)(?=\s|$)/i],
   ['vitest', /^(?:(?:npx|pnpm\s+exec|npm\s+exec)(?:\s+(?:--no-install|-y))?\s+)?vitest(?=\s|$)/i],
   ['tsc', /^(?:(?:npx|pnpm\s+exec|npm\s+exec)(?:\s+(?:--no-install|-y))?\s+)?tsc(?=\s|$)/i],
+  ['node-test', /^(?:\S*[/\\])?node(?:\.exe)?(?:\s+--[\w=-]+)*\s+--test(?=\s|$)/i],
   ['vitest', /^node(?:\s+--[\w=-]+)*\s+\S*vitest[/\\]+vitest\.mjs(?=\s|$)/i],
   ['tsc', /^node(?:\s+--[\w=-]+)*\s+\S*typescript[/\\]+bin[/\\]+tsc(?=\s|$)/i],
   ['pytest', /^pytest(?=\s|$)/i],
+  ['go', /^(?:\S*[/\\])?go(?:\.exe)?\s+(?:test|build|vet)(?=\s|$)/i],
+  ['cargo', /^(?:\S*[/\\])?cargo(?:\.exe)?(?:\s+\+\S+)?\s+(?:test|build|check|clippy)(?=\s|$)/i],
+  ['search', /^(?:\S*[/\\])?(?:rg(?:\.exe)?|git(?:\.exe)?\s+grep)(?=\s|$)/i],
 ];
 
 function matchHookRule(command: string): HookRule | undefined {
   return HOOK_COMMANDS.find(([, pattern]) => pattern.test(command))?.[0];
 }
 
-/** Automatic rewrites require a supported standalone command. */
-export function selectHookRule(command: string): HookRule | undefined {
+/** Automatic rewrites require a standalone command that has not been wrapped. */
+export function isStandaloneHookCommand(command: string): boolean {
   const trimmed = command.trim();
-  return SHELL_SYNTAX_RE.test(trimmed) ? undefined : matchHookRule(trimmed);
+  return trimmed.length > 0
+    && !SHELL_SYNTAX_RE.test(command)
+    && !/[()]/.test(stripQuotedArgs(trimmed))
+    && !WRAPPED_COMMAND_RE.test(trimmed)
+    && !WRAPPED_NODE_CLI_RE.test(trimmed);
+}
+
+export function selectHookRule(command: string): HookRule | undefined {
+  return isStandaloneHookCommand(command) ? matchHookRule(command.trim()) : undefined;
 }
 
 function unwrapShellInvocation(command: string): string {
@@ -142,9 +159,6 @@ function matchSegmentRule(segment: string): Exclude<CompressorRuleName, 'generic
   }
   if (/^(?:npm|pnpm)(?:\.cmd)?\s+(?:test|run\s+test)(?=\s|$)/.test(lower)) {
     return 'vitest';
-  }
-  if (/^(?:\S*[/\\])?cargo(?:\.exe)?(?:\s+\+\S+)?\s+(?:test|build|check|clippy)(?=\s|$)/.test(lower)) {
-    return 'cargo';
   }
   if (/\bnode(?:\.exe)?\b[^\n]*\s--test\b/.test(lower)) {
     return 'node-test';
