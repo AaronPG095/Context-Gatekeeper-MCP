@@ -1,7 +1,7 @@
 ---
 title: Plan - Feature: Worktree-Aware Stats and Rule Limit Filtering
 ticket: local://CGK:CGK-Plan-Worktree-Aware-Stats-and-Rule-Limit-Filtering-2026-12
-status: planned
+status: in-progress
 priority: 
 state: 
 due: 
@@ -11,6 +11,9 @@ impact:
 dependsOn: 
 devTicketKey: CGK:CGK-Plan-Worktree-Aware-Stats-and-Rule-Limit-Filtering-2026-12
 agent: Codex
+branch: feat/p2-pr3-worktree-stats-filters
+worktree: Context-Gatekeeper-MCP
+startedAt: 2026-12-06
 ---
 # Worktree-Aware Stats and Rule Limit Filtering
 
@@ -28,15 +31,15 @@ None
 
 ## Acceptance criteria
 
-- [ ] AC1: `stats --all` disambiguates distinct worktrees sharing the same basename (e.g., `repo (parent)`) while normalizing Windows path casing.
-- [ ] AC2: `stats --rule <name>` filters `byRule` / `topHeavyCalls` / `suggestions` to the specified rule, and `stats --limit <n>` caps repo/suggestion rows.
-- [ ] AC3: Unit tests in `test/telemetry.test.ts` verify worktree disambiguation, `--rule`, and `--limit`, and `npm run typecheck` + `npm test` pass.
+- [x] AC1: `stats --all` disambiguates distinct worktrees sharing the same basename (e.g., `repo (parent)`) while normalizing Windows path casing. verified: labelWorktrees() disambiguates distinct normalized Windows/POSIX roots sharing a basename
+- [x] AC2: `stats --rule <name>` filters `byRule` / `topHeavyCalls` / `suggestions` to the specified rule, and `stats --limit <n>` caps repo/suggestion rows. verified: --rule <name> and --limit <n> wired in src/store/telemetry.ts and src/cli.ts
+- [x] AC3: Unit tests in `test/telemetry.test.ts` verify worktree disambiguation, `--rule`, and `--limit`, and `npm run typecheck` + `npm test` pass. verified: test/telemetry.test.ts (10/10) and npm run typecheck pass
 
 ## Steps
 
-- [ ] Disambiguate worktree labels and add `rule` / `limit` options in `src/store/telemetry.ts` (AC1, AC2)
-- [ ] Wire `--rule <name>` and `--limit <n>` into `src/cli.ts` `runStatsCli` and `printHelp` (AC2)
-- [ ] Add unit tests in `test/telemetry.test.ts` and verify `npm run typecheck` and `npm test` (AC3)
+- [x] Disambiguate worktree labels and add `rule` / `limit` options in `src/store/telemetry.ts` (AC1, AC2)
+- [x] Wire `--rule <name>` and `--limit <n>` into `src/cli.ts` `runStatsCli` and `printHelp` (AC2)
+- [x] Add unit tests in `test/telemetry.test.ts` and verify `npm run typecheck` and `npm test` (AC3)
 
 ## Risks
 

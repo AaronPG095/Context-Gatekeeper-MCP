@@ -110,6 +110,109 @@ describe('TelemetryStore and stats aggregation', () => {
     expect(report).not.toContain('custom 1-0');
     expect(report).toContain('Inflated Artifacts');
     expect(report).toContain('Top Heavy Calls');
+
+    const { stdout: filtered } = await execFileAsync(
+      process.execPath,
+      [cliPath, 'stats', '--suggestions', '--days', '1', '--rule', 'search', '--limit', '1', '--json'],
+      options,
+    );
+    expect(JSON.parse(filtered)).toMatchObject({
+      genericCommands: [],
+      inflatedArtifacts: [{ command: 'rg current' }],
+      topHeavyCalls: [],
+    });
+
+    const { stdout: limited } = await execFileAsync(
+      process.execPath, [cliPath, 'stats', '--all', '--limit', '1', '--json'], options,
+    );
+    expect(JSON.parse(limited).repos).toHaveLength(1);
+  });
+
+  it('disambiguates worktree labels using distinct normalized Windows roots', () => {
+    const dir = makeTempDir('cgk-worktrees-');
+    const roots = [
+      'C:\\main\\Repo',
+      'c:/MAIN/./repo/',
+      'C:\\worktrees\\feature\\Repo',
+      'C:\\other\\feature\\Repo',
+      'C:\\main\\Solo',
+    ];
+    const paths = roots.map((root, index) => {
+      const dbPath = join(dir, `${index}.db`);
+      const db = openDatabase(dbPath);
+      try {
+        const store = new TelemetryStore(db);
+        store.setMeta('root_dir', root);
+        store.recordEvent({
+          tool: 'run_compact', target: 'generic',
+          baselineChars: 50, returnedChars: 10 - index, durationMs: 1,
+        });
+      } finally {
+        db.close();
+      }
+      return dbPath;
+    });
+
+    const duplicateRoot = aggregateStats(paths.slice(0, 2));
+    expect(duplicateRoot.topHeavyCalls.map((row) => row.repo)).toEqual(['Repo', 'repo']);
+    expect(formatStatsReport(duplicateRoot)).toContain('  - Repo:');
+
+    const summary = aggregateStats(paths);
+    expect(summary.topHeavyCalls.map((row) => row.repo)).toEqual([
+      'Repo (main)', 'repo (MAIN)', 'Repo (C:\\worktrees\\feature)', 'Repo (C:\\other\\feature)', 'Solo',
+    ]);
+    const report = formatStatsReport(summary);
+    expect(report).toContain('  - Repo (main):');
+    expect(report).toContain('  - Repo (C:\\worktrees\\feature):');
+    expect(report).toContain('  - Solo:');
+
+    const limited = aggregateStats([paths[0], paths[2]], { limit: 1 });
+    expect(limited.repos).toHaveLength(1);
+    expect(formatStatsReport(limited)).toContain('2 active repos, 2 calls');
+    expect(formatStatsReport(limited)).toContain('  - Repo (main):');
+  });
+
+  it('filters rule attribution before ranking heavy calls and caps suggestion sections', () => {
+    const dir = makeTempDir('cgk-stats-filters-');
+    const dbPath = join(dir, 'stats.db');
+    const db = openDatabase(dbPath);
+    try {
+      const store = new TelemetryStore(db);
+      const artifacts = new ArtifactStore(db);
+      for (const [command, rule, size] of [
+        ['custom small', 'generic', 20],
+        ['custom large', 'generic', 30],
+        ['rg test', 'search', 300],
+      ] as const) {
+        const artifact = artifacts.saveArtifact({
+          command, cwd: dir, exitCode: 0, durationMs: 1, rule,
+          lines: [{ stream: 'stdout', text: 'x' }], summaryText: 'x'.repeat(size),
+        });
+        store.recordEvent({
+          tool: 'run_compact', target: rule, artifactId: artifact.id,
+          baselineChars: 1, returnedChars: size, durationMs: 1,
+        });
+        for (let i = 0; i < (rule === 'search' ? 5 : 1); i++) {
+          store.recordEvent({
+            tool: 'fetch_chunk', target: artifact.id, artifactId: artifact.id,
+            baselineChars: 1, returnedChars: size + 1, durationMs: 1,
+          });
+        }
+      }
+    } finally {
+      db.close();
+    }
+
+    const summary = aggregateStats([dbPath], { rule: 'generic', suggestions: true, limit: 1 });
+    expect(summary.calls).toBe(10);
+    expect(summary.byRule).toMatchObject([{ rule: 'generic', calls: 4 }]);
+    expect(summary.repos[0].byRule).toEqual(summary.byRule);
+    expect(summary.topHeavyCalls.map((row) => row.returnedChars)).toEqual([31, 30, 21, 20]);
+    expect(summary.suggestions).toMatchObject({
+      genericCommands: [{ command: 'custom large' }],
+      inflatedArtifacts: [{ command: 'custom large' }],
+      topHeavyCalls: [{ tool: 'fetch_chunk', returnedChars: 31 }],
+    });
   });
 
   it('migrates historical events and identifies their measurement alongside new events', () => {

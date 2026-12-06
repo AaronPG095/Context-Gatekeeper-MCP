@@ -150,6 +150,8 @@ Stats estimate one token per four characters. Negative net savings show that the
 
 `stats --suggestions` scans all cached databases by default. It shows the five generic commands with the most cumulative summary bytes, artifacts whose summaries are larger than their raw output in bytes, and the five tool calls that returned the most characters. Add `--json` for JSON output.
 
+Use `--rule <name>` to filter rule rows, heavy calls, and suggestions by compressor rule. Use `--limit <n>` to cap repository rows and the rows in each suggestion section. Overall totals cover all selected databases and calls in the time window.
+
 | Scenario | Raw Tokens | Gatekeeper Tokens | Reduction | Diagnostics |
 | :--- | ---: | ---: | ---: | :---: |
 | `dotnet build` (verbose + 2 errors + 20 warnings) | 5,126 | 248 | **95.2%** | PASS |

@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, rmSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import path, { basename, join, win32 } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { selectRule } from '../compress/registry.js';
 import { getCacheDir, openDatabase } from './db.js';
@@ -25,6 +25,8 @@ export interface RecordToolEventInput {
 export interface StatsOptions {
   sinceMs?: number;
   suggestions?: boolean;
+  rule?: string;
+  limit?: number;
 }
 
 export interface ToolStatsRow {
@@ -66,6 +68,7 @@ export interface HeavyCallRow {
 export interface RepoStatsSummary {
   dbPath: string;
   rootDir: string;
+  label?: string;
   calls: number;
   legacyCalls: number;
   baselineChars: number;
@@ -82,6 +85,7 @@ export interface RepoStatsSummary {
 
 export interface AggregateStatsSummary {
   repos: RepoStatsSummary[];
+  repoCounts?: { active: number; inactive: number };
   calls: number;
   legacyCalls: number;
   baselineChars: number;
@@ -119,6 +123,48 @@ function estimateTokens(chars: number): number {
 function calcSavedPct(baselineTokens: number, savedTokens: number): number {
   if (baselineTokens <= 0) return 0;
   return Math.round((savedTokens / baselineTokens) * 1000) / 10;
+}
+
+const EVENT_RULE = "CASE WHEN tool = 'run_compact' THEN target ELSE rule END";
+
+function getRepoPath(rootDir: string) {
+  const paths = /^(?:[a-z]:[\\/]|\\\\)/i.test(rootDir) ||
+    (rootDir.startsWith('//') && win32.isAbsolute(rootDir)) ? win32 : path;
+  const root = paths.resolve(rootDir);
+  const parent = paths.dirname(root);
+  const name = paths.basename(root) || root;
+  const parentName = paths.basename(parent) || parent;
+  const normalizeCase = (value: string) => paths === win32 ? value.toLowerCase() : value;
+  return {
+    name,
+    parent,
+    parentName,
+    nameKey: normalizeCase(name),
+    rootKey: normalizeCase(root),
+    parentNameKey: normalizeCase(parentName),
+  };
+}
+
+function labelWorktrees(repos: RepoStatsSummary[]): void {
+  const paths = repos.map((repo) => getRepoPath(repo.rootDir));
+  const groups = new Map<string, Map<string, string>>();
+  for (const { nameKey, rootKey, parentNameKey } of paths) {
+    const group = groups.get(nameKey) ?? new Map<string, string>();
+    group.set(rootKey, parentNameKey);
+    groups.set(nameKey, group);
+  }
+
+  for (const [index, repo] of repos.entries()) {
+    const { name, parent, parentName, nameKey, rootKey, parentNameKey } = paths[index];
+    const group = groups.get(nameKey);
+    if (!group || group.size < 2) continue;
+
+    const sharedParentName = [...group].some(([root, parentKey]) =>
+      root !== rootKey && parentKey === parentNameKey,
+    );
+    repo.label = `${name} (${sharedParentName ? parent : parentName})`;
+    for (const call of repo.topHeavyCalls) call.repo = repo.label;
+  }
 }
 
 /**
@@ -207,7 +253,7 @@ export class TelemetryStore {
     const ruleRows = this.db
       .prepare(
         `SELECT
-           CASE WHEN tool = 'run_compact' THEN target ELSE rule END AS attributed_rule,
+           ${EVENT_RULE} AS attributed_rule,
            COUNT(*) AS calls,
            SUM(tool = 'run_compact') AS runs,
            COALESCE(SUM(baseline_chars), 0) AS baseline_chars,
@@ -225,7 +271,10 @@ export class TelemetryStore {
       returned_chars: number;
     }>;
 
-    const byRule: RuleStatsRow[] = ruleRows.map((row) => {
+    const matchingRules = ruleRows.filter((row) =>
+      options.rule === undefined || row.attributed_rule === options.rule,
+    );
+    const byRule: RuleStatsRow[] = matchingRules.map((row) => {
       const baselineTokens = estimateTokens(row.baseline_chars);
       const returnedTokens = estimateTokens(row.returned_chars);
       const savedTokens = baselineTokens - returnedTokens;
@@ -245,11 +294,11 @@ export class TelemetryStore {
       .prepare(
         `SELECT tool, target, artifact_id, measurement, baseline_chars, returned_chars, duration_ms, created_at
          FROM tool_events
-         WHERE created_at >= ?
+         WHERE created_at >= ? AND (? IS NULL OR (${EVENT_RULE}) = ?)
          ORDER BY returned_chars DESC, created_at DESC
          LIMIT 5`,
       )
-      .all(sinceMs) as Array<{
+      .all(sinceMs, options.rule ?? null, options.rule ?? null) as Array<{
       tool: string;
       target: string;
       artifact_id: string | null;
@@ -260,7 +309,7 @@ export class TelemetryStore {
       created_at: number;
     }>;
 
-    const repoLabel = rootDir === dbPath ? basename(dbPath) : basename(rootDir) || rootDir;
+    const repoLabel = getRepoPath(rootDir).name;
     const topHeavyCalls: HeavyCallRow[] = heavyRows.map((row) => ({
       repo: repoLabel,
       tool: row.tool,
@@ -319,6 +368,9 @@ export function aggregateStats(
   dbPaths: string[],
   options: StatsOptions = {},
 ): AggregateStatsSummary {
+  const limit = options.limit !== undefined && Number.isSafeInteger(options.limit) && options.limit >= 0
+    ? options.limit
+    : undefined;
   const repos: RepoStatsSummary[] = [];
   const genericCommands = new Map<string, StatsSuggestions['genericCommands'][number]>();
   const inflatedArtifacts: ArtifactSuggestion[] = [];
@@ -339,11 +391,12 @@ export function aggregateStats(
           summary_text: string;
         }>;
         for (const { rule, summary_text, ...artifact } of artifacts) {
-          if (artifact.summary_bytes > artifact.raw_bytes) inflatedArtifacts.push(artifact);
           const currentRule = rule ?? selectRule(artifact.command);
           // Legacy artifacts predate the search rule and can have headerless summaries.
           const generic = currentRule === 'generic' || (rule === null &&
             (currentRule === 'search' || /^\[generic(?::json)?\] exit=/.test(summary_text)));
+          if (options.rule !== undefined && options.rule !== (generic ? 'generic' : currentRule)) continue;
+          if (artifact.summary_bytes > artifact.raw_bytes) inflatedArtifacts.push(artifact);
           if (!generic) continue;
 
           const totals = genericCommands.get(artifact.command) ?? {
@@ -360,6 +413,7 @@ export function aggregateStats(
   }
 
   repos.sort((a, b) => b.calls - a.calls || a.rootDir.localeCompare(b.rootDir));
+  labelWorktrees(repos);
 
   const toolMap = new Map<
     string,
@@ -443,9 +497,14 @@ export function aggregateStats(
   const returnedTokens = estimateTokens(returnedChars);
   const savedTokens = baselineTokens - returnedTokens;
   const genericCalls = repos.reduce((sum, r) => sum + r.genericCalls, 0);
+  const active = repos.filter((repo) => repo.calls > 0).length;
+  const suggestionLimit = Math.min(5, limit ?? 5);
 
   return {
-    repos,
+    repos: repos.slice(0, limit),
+    ...(limit !== undefined && limit < repos.length && {
+      repoCounts: { active, inactive: repos.length - active },
+    }),
     calls,
     legacyCalls: repos.reduce((sum, repo) => sum + repo.legacyCalls, 0),
     baselineChars,
@@ -462,11 +521,11 @@ export function aggregateStats(
       suggestions: {
         genericCommands: [...genericCommands.values()]
           .sort((a, b) => b.summary_bytes - a.summary_bytes || a.command.localeCompare(b.command))
-          .slice(0, 5),
+          .slice(0, suggestionLimit),
         inflatedArtifacts: inflatedArtifacts.sort((a, b) =>
           (b.summary_bytes - b.raw_bytes) - (a.summary_bytes - a.raw_bytes) || b.created_at - a.created_at,
-        ),
-        topHeavyCalls: allHeavy.slice(0, 5),
+        ).slice(0, limit),
+        topHeavyCalls: allHeavy.slice(0, suggestionLimit),
       },
     }),
   };
@@ -531,7 +590,8 @@ export function pruneStaleCacheDbs(cacheDir: string = getCacheDir()): PruneResul
  */
 export function formatStatsReport(summary: AggregateStatsSummary): string {
   const activeRepos = summary.repos.filter((r) => r.calls > 0);
-  const inactiveCount = summary.repos.length - activeRepos.length;
+  const activeCount = summary.repoCounts?.active ?? activeRepos.length;
+  const inactiveCount = summary.repoCounts?.inactive ?? summary.repos.length - activeRepos.length;
   const inactiveNote = inactiveCount > 0 ? `, ${inactiveCount} inactive DB(s)` : '';
 
   if (summary.calls === 0) {
@@ -539,7 +599,7 @@ export function formatStatsReport(summary: AggregateStatsSummary): string {
   }
 
   const lines: string[] = [
-    `Context Gatekeeper Stats (${activeRepos.length} active repo${activeRepos.length === 1 ? '' : 's'}${inactiveNote}, ${summary.calls} calls)`,
+    `Context Gatekeeper Stats (${activeCount} active repo${activeCount === 1 ? '' : 's'}${inactiveNote}, ${summary.calls} calls)`,
     `Overall: ~${summary.baselineTokens.toLocaleString('en-US')} -> ~${summary.returnedTokens.toLocaleString('en-US')} estimated tokens (net savings ~${summary.savedTokens.toLocaleString('en-US')}, ${summary.savedPct}%)`,
   ];
   if (summary.legacyCalls > 0) {
@@ -549,7 +609,7 @@ export function formatStatsReport(summary: AggregateStatsSummary): string {
   if (activeRepos.length > 0) {
     lines.push('', 'Repos:');
     for (const repo of activeRepos) {
-      const label = basename(repo.rootDir) || repo.rootDir;
+      const label = repo.label ?? getRepoPath(repo.rootDir).name;
       lines.push(
         `  - ${label}: ${repo.calls} calls | net savings ~${repo.savedTokens.toLocaleString('en-US')} estimated tokens (${repo.savedPct}%) | generic=${repo.genericCalls}`,
       );
