@@ -1,7 +1,7 @@
 ---
 title: Plan - Feature: Fix Node 22.5.0 CI Matrix and Add Cargo Compressor
 ticket: local://CGK:CGK-Plan-Fix-Node-22-5-0-CI-Matrix-and-Add-Cargo-Compressor-2026-12
-status: in-progress
+status: shipped
 priority: 
 state: 
 due: 
@@ -19,6 +19,7 @@ reviewVerdict: pass
 reviewSession: 8476058d-a82c-4178-8d6c-10e82beb0b48
 baseBranch: main
 reviewFingerprint: f02157ea0f576023edfb874d26eb95d906233730b56d2399c69f31f55c40a56f
+pr: https://github.com/AaronPG095/Context-Gatekeeper-MCP/pull/34
 ---
 # Fix Node 22.5.0 CI Matrix and Add Cargo Compressor
 
