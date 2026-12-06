@@ -1,5 +1,8 @@
 import { spawn, type SpawnOptionsWithStdioTuple } from 'node:child_process';
+import { createRequire } from 'node:module';
 import type { OutputLine, OutputStream } from '../store/artifacts.js';
+
+const spawnWithArgv: typeof spawn = createRequire(import.meta.url)('cross-spawn');
 
 export interface RunCommandOptions {
   argv?: readonly string[];
@@ -54,8 +57,7 @@ export async function runCommand(
     ? ['-NoProfile', '-NonInteractive', '-Command', shellCommand]
     : ['-c', command];
   const [executable, ...nativeArgs] = options.argv ?? [];
-  // Windows package commands may resolve to batch or PowerShell scripts.
-  const useNative = executable && !/\.(?:cmd|bat|ps1)$/i.test(executable);
+  const useArgv = executable && !/\.ps1$/i.test(executable);
   const spawnOptions: SpawnOptionsWithStdioTuple<'ignore', 'pipe', 'pipe'> = {
     cwd,
     windowsHide: true,
@@ -63,8 +65,8 @@ export async function runCommand(
   };
 
   return new Promise<RunCommandResult>((resolve, reject) => {
-    const child = useNative
-      ? spawn(executable, nativeArgs, spawnOptions)
+    const child = useArgv
+      ? spawnWithArgv(executable, nativeArgs, spawnOptions)
       : spawn(shell, args, spawnOptions);
 
     const lines: OutputLine[] = [];
@@ -99,7 +101,7 @@ export async function runCommand(
 
     child.on('error', (err) => {
       if (timer) clearTimeout(timer);
-      if (useNative && (err as NodeJS.ErrnoException).code === 'ENOENT') {
+      if (useArgv && (err as NodeJS.ErrnoException).code === 'ENOENT') {
         resolve(runCommand(shellCommand, { cwd, timeoutMs }).then((result) => ({ ...result, command })));
       } else {
         reject(err);

@@ -93,17 +93,19 @@ describe('handlePreToolUseHook', () => {
 
 describe('CLI run', () => {
   const cliPath = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
+  const literalArgs = [' two words ', '--label="quoted words"', "it's literal", '', 'C:\\two words\\', '$HOME | %PATH%'];
+  const printArgs = 'JSON.stringify(process.argv.slice(1))';
+  const runCli = (args: string[]) => execFileSync(
+    process.execPath,
+    ['--no-warnings', '--import', 'tsx', cliPath, '--db', ':memory:', 'run', ...args],
+    { encoding: 'utf8' },
+  ).split(/\r?\n/)[1];
 
   it.each([
     {
       name: 'preserves individual argument values',
-      args: [
-        process.execPath, '-p', 'JSON.stringify(process.argv.slice(1))', '--',
-        ' two words ', '--label="quoted words"', "it's literal", '', 'C:\\two words\\', '$HOME | %PATH%',
-      ],
-      expected: JSON.stringify([
-        ' two words ', '--label="quoted words"', "it's literal", '', 'C:\\two words\\', '$HOME | %PATH%',
-      ]),
+      args: [process.execPath, '-p', printArgs, '--', ...literalArgs],
+      expected: JSON.stringify(literalArgs),
     },
     {
       name: 'executes a single string as shell text',
@@ -111,11 +113,12 @@ describe('CLI run', () => {
       expected: 'one argument',
     },
   ])('$name', ({ args, expected }) => {
-    const output = execFileSync(
-      process.execPath,
-      ['--no-warnings', '--import', 'tsx', cliPath, '--db', ':memory:', 'run', ...args],
-      { encoding: 'utf8' },
-    ).replace(/\r\n/g, '\n');
-    expect(output.split('\n')[1]).toBe(expected);
+    expect(runCli(args)).toBe(expected);
+  });
+
+  it.runIf(process.platform === 'win32')('preserves arguments through Windows package shims', () => {
+    const shim = fileURLToPath(new URL('../node_modules/.bin/tsx.cmd', import.meta.url));
+    const args = [shim, '-e', `console.log(${printArgs})`, '--', ...literalArgs];
+    expect(runCli(args)).toBe(JSON.stringify(literalArgs));
   });
 });
