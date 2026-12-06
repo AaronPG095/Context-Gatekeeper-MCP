@@ -1,7 +1,7 @@
 import { encode } from 'gpt-tokenizer/encoding/o200k_base';
 import { compressOutput } from '../src/compress/registry.js';
 import { getAllBenchmarkFixtures } from './fixtures.js';
-import { MIN_NAV_REDUCTION_PCT, runNavBenchmark } from './nav-bench.js';
+import { MIN_NAV_REDUCTION_PCT, runBudgetedNavBenchmark, runNavBenchmark } from './nav-bench.js';
 
 const MIN_REDUCTION_PCT = 60;
 
@@ -84,6 +84,10 @@ async function main(): Promise<void> {
   console.log(
     `| 6-file TS + C# repo_map -> symbol_outline -> read_symbol | ${nav.rawTokens} | ${nav.navTokens} | ${nav.reductionPct.toFixed(1)}% | ${nav.passed ? 'PASS' : 'FAIL'} |\n`,
   );
+
+  const budgeted = await runBudgetedNavBenchmark();
+  console.log(`Budgeted navigation vs. uncapped responses (including continuations) | ${budgeted.rawTokens} -> ${budgeted.navTokens} tokens | ${budgeted.reductionPct.toFixed(1)}% | ${budgeted.passed ? 'PASS' : 'FAIL'}\n`);
+  allPassed &&= budgeted.passed;
 
   if (!allPassed) {
     process.exit(1);

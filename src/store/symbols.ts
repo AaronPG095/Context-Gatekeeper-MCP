@@ -326,11 +326,16 @@ export class SymbolStore {
       .all(symbolName, Math.max(1, limit)) as unknown as SymbolRefRecord[];
   }
 
-  searchSymbols(query: string, limit = 30): SymbolSearchHit[] {
+  searchSymbols(query: string, limit = 30, pathPrefix?: string): SymbolSearchHit[] {
     const trimmed = query.trim();
     if (!trimmed) return [];
     const max = Math.max(1, limit);
     const ftsQuery = buildSafeFtsQuery(trimmed);
+    const prefix = pathPrefix ? normalizeRelPath(pathPrefix) : '';
+    const scope = prefix
+      ? 'AND (f.rel_path = ? OR substr(f.rel_path, 1, length(?)) = ?)'
+      : '';
+    const scopeParams = prefix ? [prefix, `${prefix}/`, `${prefix}/`] : [];
 
     if (ftsQuery) {
       // The symbol tokenizer preserves dots for qualified names. Prefix
@@ -343,11 +348,11 @@ export class SymbolStore {
              FROM symbols_fts fts
              JOIN symbols s ON s.id = fts.rowid
              JOIN files f ON f.id = s.file_id
-             WHERE symbols_fts MATCH ?
+             WHERE symbols_fts MATCH ? ${scope}
              ORDER BY s.is_exported DESC, f.rel_path ASC, s.start_line ASC
              LIMIT ?`,
           )
-          .all(`${ftsQuery} OR docstring : (${docstringQuery})`, max) as unknown as SymbolSearchHit[];
+          .all(`${ftsQuery} OR docstring : (${docstringQuery})`, ...scopeParams, max) as unknown as SymbolSearchHit[];
         if (rows.length > 0) return rows;
       } catch {
         // Fall back to LIKE below.
@@ -360,12 +365,12 @@ export class SymbolStore {
         `SELECT f.rel_path, s.qualified_name, s.kind, s.signature, s.start_line, s.end_line
          FROM symbols s
          JOIN files f ON f.id = s.file_id
-         WHERE s.qualified_name LIKE ? ESCAPE '\\' OR s.signature LIKE ? ESCAPE '\\'
-            OR s.docstring LIKE ? ESCAPE '\\'
+         WHERE (s.qualified_name LIKE ? ESCAPE '\\' OR s.signature LIKE ? ESCAPE '\\'
+            OR s.docstring LIKE ? ESCAPE '\\') ${scope}
          ORDER BY s.is_exported DESC, f.rel_path ASC, s.start_line ASC
          LIMIT ?`,
       )
-      .all(`%${escaped}%`, `%${escaped}%`, `%${escaped}%`, max) as unknown as SymbolSearchHit[];
+      .all(`%${escaped}%`, `%${escaped}%`, `%${escaped}%`, ...scopeParams, max) as unknown as SymbolSearchHit[];
   }
 
   getOneHopDependencies(

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
@@ -5,12 +6,14 @@ import {
   type SymbolSearchHit,
   type SymbolStore,
 } from '../store/symbols.js';
+import { budgetPage } from './response-budget.js';
 
 export interface ReadSymbolInput {
   rootDir: string;
   file: string;
   symbol: string;
   includeDeps?: boolean;
+  cursor?: string;
 }
 
 export interface ReadSymbolResult {
@@ -19,6 +22,7 @@ export interface ReadSymbolResult {
   start_line: number;
   end_line: number;
   content: string;
+  continuation?: string;
 }
 
 export interface ReadSymbolsInput {
@@ -26,6 +30,7 @@ export interface ReadSymbolsInput {
   file: string;
   symbols: string[];
   includeDeps?: boolean;
+  cursor?: string;
 }
 
 export interface ReadSymbolsResult {
@@ -33,6 +38,15 @@ export interface ReadSymbolsResult {
   items: ReadSymbolResult[];
   dependencies: SymbolSearchHit[];
   content: string;
+  text: string;
+  continuation?: string;
+}
+
+const CURSOR_FORMAT = /^(\d+)\.([a-f0-9]{64})\.([a-f0-9]{64})$/;
+const STALE_CURSOR = 'Stale read_symbol cursor. Restart the read without a cursor.';
+
+function sha256(value: string | Buffer): string {
+  return createHash('sha256').update(value).digest('hex');
 }
 
 /**
@@ -47,9 +61,11 @@ export function readSymbol(
     rootDir: input.rootDir,
     file: input.file,
     symbols: [input.symbol],
-    includeDeps: input.includeDeps,
+    cursor: input.cursor,
   });
-  return batch.items[0];
+  return batch.continuation
+    ? { ...batch.items[0], continuation: batch.continuation }
+    : batch.items[0];
 }
 
 /**
@@ -65,16 +81,33 @@ export function readSymbols(
     throw new Error('At least one symbol name must be provided.');
   }
 
+  const cursor = input.cursor === undefined ? undefined : CURSOR_FORMAT.exec(input.cursor);
+  if (cursor === null) throw new Error('Invalid read_symbol cursor.');
+
   const found = input.symbols.map((name) => {
     const sym = store.findSymbolInFile(file, name);
     if (!sym) {
+      if (cursor) throw new Error(STALE_CURSOR);
       throw new Error(`Symbol "${name}" not found in "${file}"`);
     }
     return sym;
   });
 
   const fullPath = resolve(input.rootDir, file);
-  const rawLines = readFileSync(fullPath, 'utf8').replace(/\r\n/g, '\n').split('\n');
+  let raw: Buffer;
+  try {
+    raw = readFileSync(fullPath);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (cursor && (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR')) {
+      throw new Error(STALE_CURSOR);
+    }
+    throw error;
+  }
+  const sourceHash = sha256(raw);
+  if (cursor && cursor[2] !== sourceHash) throw new Error(STALE_CURSOR);
+
+  const rawLines = raw.toString('utf8').replace(/\r\n/g, '\n').split('\n');
 
   const items: ReadSymbolResult[] = found.map((sym) => {
     const slice = rawLines.slice(sym.start_line - 1, sym.end_line);
@@ -88,11 +121,18 @@ export function readSymbols(
     };
   });
 
-  const sections = items.map(
-    (item) => `## ${item.symbol} (L${item.start_line}-L${item.end_line})\n${item.content}`,
-  );
+  const separator = '\n---\n';
+  let body = '';
+  const itemRanges = items.map((item) => {
+    if (body) body += separator;
+    const sectionStart = body.length;
+    body += `## ${item.symbol} (L${item.start_line}-L${item.end_line})\n`;
+    const start = body.length;
+    body += item.content;
+    return { item, sectionStart, start, end: body.length };
+  });
 
-  let dependencies: SymbolSearchHit[] = [];
+  const dependencyRanges: Array<{ hit: SymbolSearchHit; start: number; end: number }> = [];
   if (input.includeDeps) {
     const selfNames = new Set(found.flatMap((s) => [s.name, s.qualified_name]));
     const depMap = new Map<string, SymbolSearchHit>();
@@ -104,14 +144,45 @@ export function readSymbols(
         if (!depMap.has(key)) depMap.set(key, hit);
       }
     }
-    dependencies = [...depMap.values()];
-    if (dependencies.length > 0) {
-      const depLines = dependencies.map(
-        (d) => `  ${d.rel_path}:L${d.start_line} [${d.kind}] ${d.signature}`,
-      );
-      sections.push(`## Dependencies (1-hop)\n${depLines.join('\n')}`);
+    if (depMap.size > 0) {
+      body += `${separator}## Dependencies (1-hop)`;
+      for (const hit of depMap.values()) {
+        body += '\n';
+        const start = body.length;
+        body += `  ${hit.rel_path}:L${hit.start_line} [${hit.kind}] ${hit.signature}`;
+        dependencyRanges.push({ hit, start, end: body.length });
+      }
     }
   }
 
-  return { file, items, dependencies, content: sections.join('\n---\n') };
+  const layoutHash = sha256(JSON.stringify([fullPath, input.symbols, !!input.includeDeps, body]));
+  if (cursor && cursor[3] !== layoutHash) throw new Error(STALE_CURSOR);
+  const offset = cursor ? Number(cursor[1]) : 0;
+  if (cursor && (!Number.isSafeInteger(offset) || offset <= 0 || offset >= body.length)) {
+    throw new Error('Invalid read_symbol cursor offset.');
+  }
+
+  const prefix = file.length <= 1024 ? `${file}:\n` : 'Source:\n';
+  const cursorAt = (end: number) => `${end}.${sourceHash}.${layoutHash}`;
+  const { end, footer } = budgetPage(body, offset, prefix, (end) =>
+    `\n... (continue read_symbol with the same arguments and cursor="${cursorAt(end)}")`,
+  );
+  const content = body.slice(offset, end) + footer;
+  const pageItems = itemRanges
+    .filter((range) => range.sectionStart < end && range.end > offset)
+    .map(({ item, start, end: itemEnd }) => ({
+      ...item,
+      content: body.slice(Math.max(start, offset), Math.min(itemEnd, end)),
+    }));
+
+  return {
+    file,
+    items: pageItems,
+    dependencies: dependencyRanges
+      .filter((range) => range.start >= offset && range.end <= end)
+      .map((range) => range.hit),
+    content,
+    text: prefix + content,
+    ...(footer ? { continuation: cursorAt(end) } : {}),
+  };
 }

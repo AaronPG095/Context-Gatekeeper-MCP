@@ -5,11 +5,12 @@ import { encode } from 'gpt-tokenizer/encoding/o200k_base';
 import { indexWorkspace } from '../src/ast/indexer.js';
 import { openDatabase } from '../src/store/db.js';
 import { SymbolStore } from '../src/store/symbols.js';
-import { readSymbol } from '../src/tools/read-symbol.js';
+import { readSymbol, readSymbols, type ReadSymbolsResult } from '../src/tools/read-symbol.js';
 import { repoMap } from '../src/tools/repo-map.js';
 import { symbolOutline } from '../src/tools/symbol-outline.js';
 
 export const MIN_NAV_REDUCTION_PCT = 70;
+export const MIN_BUDGETED_NAV_REDUCTION_PCT = 30;
 
 export interface NavBenchResult {
   rawTokens: number;
@@ -126,6 +127,82 @@ export async function runNavBenchmark(): Promise<NavBenchResult> {
       navTokens,
       reductionPct,
       passed: reductionPct >= MIN_NAV_REDUCTION_PCT && symRes.content.includes('validateSession'),
+    };
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** Compare budgeted navigation with the same requests before response capping. */
+export async function runBudgetedNavBenchmark(): Promise<NavBenchResult> {
+  const dir = mkdtempSync(join(tmpdir(), 'cgk-budgeted-nav-bench-'));
+  const db = openDatabase(':memory:');
+  try {
+    const file = 'a-target.ts';
+    const symbols = ['prepareRecords', 'validateRecords'];
+    const bodies = symbols.map((name, symbolIndex) => [
+      `export function ${name}() {`,
+      ...Array.from({ length: 135 }, (_, index) =>
+        `  const record_${symbolIndex}_${index} = "deterministic evidence for repository record ${index}";`,
+      ),
+      '}',
+    ]);
+    writeFileSync(join(dir, file), bodies.flat().join('\n'));
+    for (let i = 0; i < 180; i += 1) {
+      const source = Array.from({ length: 8 }, (_, j) =>
+        `export function collectModule${i}Record${j}ForValidation() {}`,
+      );
+      writeFileSync(join(dir, `module-${i}.ts`), source.join('\n'));
+    }
+
+    const store = new SymbolStore(db);
+    await indexWorkspace(store, dir);
+    const map = repoMap(store, { limit: 200 });
+    const outline = symbolOutline(store, { file });
+    const input = { rootDir: dir, file, symbols };
+    const pages: ReadSymbolsResult[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = readSymbols(store, { ...input, cursor });
+      pages.push(page);
+      cursor = page.continuation;
+    } while (cursor && pages.length < 20);
+
+    // The pre-budget map listed every file and exported symbol in this fixture.
+    const oldMap = store.getRepoMapEntries().map((entry) =>
+      `${entry.rel_path} (${entry.line_count}L): ${entry.symbols.map((s) => `${s.kind} ${s.name}`).join(', ')}`,
+    ).join('\n');
+    let start = 1;
+    const expectedBodies = bodies.map((lines) => {
+      const numbered = lines.map((line) => `L${start++}: ${line}`);
+      return numbered.join('\n');
+    });
+    start = 1;
+    const oldRead = `${file}:\n` + bodies.map((lines, index) => {
+      const range = `L${start}-L${start + lines.length - 1}`;
+      start += lines.length;
+      return `## ${symbols[index]} (${range})\n${expectedBodies[index]}`;
+    }).join('\n---\n');
+
+    const countTokens = (responses: string[]) =>
+      responses.reduce((count, response) => count + encode(response).length, 0);
+    const rawTokens = countTokens([oldMap, outline.content, oldRead]);
+    const navTokens = countTokens([map.content, outline.content, ...pages.map((page) => page.text)]);
+    const reductionPct = ((rawTokens - navTokens) / rawTokens) * 100;
+    const evidenceRecovered = map.content.includes(file) && symbols.every((name, index) =>
+      outline.content.includes(name) && pages.flatMap((page) => page.items)
+        .filter((item) => item.symbol === name)
+        .map((item) => item.content)
+        .join('') === expectedBodies[index],
+    );
+    return {
+      rawTokens,
+      navTokens,
+      reductionPct,
+      passed: reductionPct >= MIN_BUDGETED_NAV_REDUCTION_PCT &&
+        map.omitted_count > 0 && pages.length > 1 && !cursor && evidenceRecovered &&
+        [map.content, ...pages.map((page) => page.text)].every((text) => text.length <= 12_000),
     };
   } finally {
     db.close();
