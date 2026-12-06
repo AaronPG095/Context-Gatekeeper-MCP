@@ -50,11 +50,12 @@ function safeRecord(telemetry: TelemetryStore, input: RecordToolEventInput): voi
   }
 }
 
-function safeFileSize(rootDir: string, relFile: string): number {
+function safeFileChars(rootDir: string, relFile: string, fallback: number): number {
   try {
-    return statSync(resolve(rootDir, relFile)).size;
+    const file = resolve(rootDir, relFile);
+    return statSync(file).isFile() ? readFileSync(file, 'utf8').length : fallback;
   } catch {
-    return 0;
+    return fallback;
   }
 }
 
@@ -186,11 +187,11 @@ export function createGatekeeperServer(
       });
       artifactOwners.set(res.artifact_id, ws);
       const text = `artifact_id=${res.artifact_id} exit=${res.exit_code} rule=${res.rule} lines=${res.raw_lines}->${res.summary_lines}\n${res.summary}`;
-      const rawBytes = ws.artifactStore.getArtifact(res.artifact_id)?.raw_bytes ?? text.length;
       safeRecord(ws.telemetryStore, {
         tool: 'run_compact',
         target: res.rule,
-        baselineChars: Math.max(rawBytes, text.length),
+        artifactId: res.artifact_id,
+        baselineChars: ws.artifactStore.getArtifact(res.artifact_id)?.raw_chars ?? 0,
         returnedChars: text.length,
         durationMs: Date.now() - started,
       });
@@ -223,11 +224,11 @@ export function createGatekeeperServer(
         max_lines,
       });
       const text = `[${res.artifact_id} mode=${res.mode} lines=${res.returned_lines}/${res.total_lines}]\n${res.content}`;
-      const rawBytes = ws.artifactStore.getArtifact(artifact_id)?.raw_bytes ?? text.length;
       safeRecord(ws.telemetryStore, {
         tool: 'fetch_chunk',
         target: res.mode,
-        baselineChars: Math.max(rawBytes, text.length),
+        artifactId: artifact_id,
+        baselineChars: 0,
         returnedChars: text.length,
         durationMs: Date.now() - started,
       });
@@ -284,7 +285,7 @@ export function createGatekeeperServer(
       safeRecord(ws.telemetryStore, {
         tool: 'symbol_outline',
         target: res.file,
-        baselineChars: Math.max(safeFileSize(ws.rootDir, res.file), res.content.length),
+        baselineChars: safeFileChars(ws.rootDir, res.file, res.content.length),
         returnedChars: res.content.length,
         durationMs: Date.now() - started,
       });
@@ -324,7 +325,7 @@ export function createGatekeeperServer(
       safeRecord(ws.telemetryStore, {
         tool: 'read_symbol',
         target: `${res.file}:${targets.join(',')}`,
-        baselineChars: Math.max(safeFileSize(ws.rootDir, res.file), text.length),
+        baselineChars: safeFileChars(ws.rootDir, res.file, text.length),
         returnedChars: text.length,
         durationMs: Date.now() - started,
       });

@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
   exit_code INTEGER NOT NULL,
   duration_ms INTEGER NOT NULL,
   raw_bytes INTEGER NOT NULL,
+  raw_chars INTEGER,
   raw_lines INTEGER NOT NULL,
   summary_bytes INTEGER NOT NULL,
   summary_text TEXT NOT NULL DEFAULT '',
@@ -130,6 +131,9 @@ CREATE TABLE IF NOT EXISTS tool_events (
   target TEXT NOT NULL,
   baseline_chars INTEGER NOT NULL,
   returned_chars INTEGER NOT NULL,
+  measurement TEXT NOT NULL DEFAULT 'legacy_mixed',
+  artifact_id TEXT,
+  rule TEXT,
   duration_ms INTEGER NOT NULL,
   created_at INTEGER NOT NULL
 );
@@ -188,6 +192,18 @@ export function openDatabase(dbPath: string = getDefaultDbPath()): DatabaseSync 
     }
     if (!hasColumn('artifacts', 'rule')) {
       db.exec('ALTER TABLE artifacts ADD COLUMN rule TEXT;');
+    }
+    if (!hasColumn('artifacts', 'raw_chars')) {
+      db.exec('ALTER TABLE artifacts ADD COLUMN raw_chars INTEGER;');
+    }
+    if (!hasColumn('tool_events', 'measurement')) {
+      db.exec("ALTER TABLE tool_events ADD COLUMN measurement TEXT NOT NULL DEFAULT 'legacy_mixed';");
+    }
+    if (!hasColumn('tool_events', 'artifact_id')) {
+      db.exec('ALTER TABLE tool_events ADD COLUMN artifact_id TEXT;');
+    }
+    if (!hasColumn('tool_events', 'rule')) {
+      db.exec('ALTER TABLE tool_events ADD COLUMN rule TEXT;');
     }
     if (!hasColumn('files', 'ast_version')) {
       db.exec('ALTER TABLE files ADD COLUMN ast_version INTEGER NOT NULL DEFAULT 0;');
