@@ -64,6 +64,55 @@ describe('noisy failure and rerun recovery', () => {
 });
 
 describe('compressOutput', () => {
+  it('compresses passing cargo test output to the test result', () => {
+    const result = 'test result: ok. 1 passed; 0 failed; 0 ignored';
+    expect(compressOutput('cargo test', [
+      { stream: 'stderr', text: '   Compiling app v0.1.0' },
+      { stream: 'stderr', text: '    Finished `test` profile in 0.50s' },
+      { stream: 'stderr', text: '     Running unittests src/lib.rs' },
+      { stream: 'stdout', text: 'test tests::passes ... ok' },
+      { stream: 'stdout', text: result },
+    ], 0)).toEqual({ rule: 'cargo', summary: result });
+  });
+
+  it('keeps test failures, panic details, and totals from cargo test', () => {
+    const failure = [
+      'test tests::rejects_invalid_input ... FAILED',
+      'failures:',
+      '---- tests::rejects_invalid_input stdout ----',
+      "thread 'tests::rejects_invalid_input' panicked at src/lib.rs:10:5:",
+      'assertion failed: input.is_valid()',
+      'failures:',
+      '    tests::rejects_invalid_input',
+      'test result: FAILED. 1 passed; 1 failed',
+    ];
+    expect(compressOutput('cargo test --workspace', [
+      { stream: 'stderr', text: '     Running unittests src/lib.rs' },
+      { stream: 'stdout', text: 'test tests::passes ... ok' },
+      ...failure.map((text) => ({ stream: 'stdout' as const, text })),
+    ], 101)).toEqual({ rule: 'cargo', summary: failure.join('\n') });
+  });
+
+  it.each([
+    ['cargo build', '   Compiling app v0.1.0', 'error[E0308]: mismatched types', 101],
+    ['cargo +stable clippy', '    Checking app v0.1.0', 'warning: redundant closure', 0],
+  ])('keeps diagnostics and source locations from %s', (command, progress, diagnostic, exitCode) => {
+    const location = ' --> src/lib.rs:2:5';
+    expect(compressOutput(command, [
+      { stream: 'stderr', text: ' Downloading crates ...' },
+      { stream: 'stderr', text: '       Fresh dependency v1.0.0' },
+      { stream: 'stderr', text: progress },
+      { stream: 'stderr', text: diagnostic },
+      { stream: 'stderr', text: location },
+    ], exitCode)).toEqual({ rule: 'cargo', summary: `${diagnostic}\n${location}` });
+  });
+
+  it('selects cargo check without matching unrelated commands', () => {
+    expect(selectRule('cargo.exe check --workspace')).toBe('cargo');
+    expect(selectRule('cargo metadata')).toBe('generic');
+    expect(selectRule('cargo check && git status')).toBe('generic');
+  });
+
   it('classifies search commands and reports no-match exits without diagnostics', () => {
     for (const command of ['rg -n error', 'git --no-pager grep error', 'Select-String error *.ts']) {
       expect(compressOutput(command, [{ stream: 'stdout', text: ' ' }], 1)).toEqual({

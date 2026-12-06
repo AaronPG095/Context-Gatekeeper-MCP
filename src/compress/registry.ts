@@ -1,4 +1,5 @@
 import type { OutputLine } from '../store/artifacts.js';
+import { compressCargo } from './rules/cargo.js';
 import { compressDotnet } from './rules/dotnet.js';
 import { compressEslint } from './rules/eslint.js';
 import { compressGeneric } from './rules/generic.js';
@@ -15,6 +16,7 @@ export type CompressorRuleName =
   | 'vitest'
   | 'node-test'
   | 'go'
+  | 'cargo'
   | 'git'
   | 'tsc'
   | 'eslint'
@@ -141,6 +143,9 @@ function matchSegmentRule(segment: string): Exclude<CompressorRuleName, 'generic
   if (/^(?:npm|pnpm)(?:\.cmd)?\s+(?:test|run\s+test)(?=\s|$)/.test(lower)) {
     return 'vitest';
   }
+  if (/^(?:\S*[/\\])?cargo(?:\.exe)?(?:\s+\+\S+)?\s+(?:test|build|check|clippy)(?=\s|$)/.test(lower)) {
+    return 'cargo';
+  }
   if (/\bnode(?:\.exe)?\b[^\n]*\s--test\b/.test(lower)) {
     return 'node-test';
   }
@@ -206,6 +211,9 @@ export function compressOutput(
       break;
     case 'go':
       result = { rule, summary: compressGo(lines, exitCode) };
+      break;
+    case 'cargo':
+      result = { rule, summary: compressCargo(lines, exitCode) };
       break;
     case 'git':
       result = { rule, summary: compressGit(command, lines, exitCode) };

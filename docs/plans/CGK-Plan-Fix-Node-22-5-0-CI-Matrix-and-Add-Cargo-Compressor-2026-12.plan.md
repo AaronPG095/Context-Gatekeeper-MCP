@@ -1,7 +1,7 @@
 ---
 title: Plan - Feature: Fix Node 22.5.0 CI Matrix and Add Cargo Compressor
 ticket: local://CGK:CGK-Plan-Fix-Node-22-5-0-CI-Matrix-and-Add-Cargo-Compressor-2026-12
-status: planned
+status: in-progress
 priority: 
 state: 
 due: 
@@ -11,6 +11,9 @@ impact:
 dependsOn: 
 devTicketKey: CGK:CGK-Plan-Fix-Node-22-5-0-CI-Matrix-and-Add-Cargo-Compressor-2026-12
 agent: Codex
+branch: feat/p2-pr1-ci-matrix-cargo-compressor
+worktree: Context-Gatekeeper-MCP
+startedAt: 2026-12-06
 ---
 # Fix Node 22.5.0 CI Matrix and Add Cargo Compressor
 
@@ -28,15 +31,15 @@ None
 
 ## Acceptance criteria
 
-- [ ] AC1: `.github/workflows/ci.yml` runs `typecheck`, `build`, and `node scripts/smoke-tarball.mjs` on `22.5.0` and full `npm test` + `npm run bench` + `smoke-tarball` on `node 22` (Linux + Windows).
-- [ ] AC2: `src/compress/rules/cargo.ts` compresses `cargo test`, `cargo build`, `cargo check`, and `cargo clippy` output, stripping `Compiling`/`Downloading`/`Fresh` noise while preserving `error[...]` / `warning:` / `FAILED` / `test result:` diagnostics.
-- [ ] AC3: `src/compress/registry.ts` routes `cargo` commands to `compressCargo`, and `test/compress.test.ts` verifies both passing and failing `cargo` outputs.
+- [x] AC1: `.github/workflows/ci.yml` runs `typecheck`, `build`, and `node scripts/smoke-tarball.mjs` on `22.5.0` and full `npm test` + `npm run bench` + `smoke-tarball` on `node 22` (Linux + Windows). verified(inspect): Inspected both node conditions and unconditional typecheck, build, and smoke commands in the OS matrix
+- [x] AC2: `src/compress/rules/cargo.ts` compresses `cargo test`, `cargo build`, `cargo check`, and `cargo clippy` output, stripping `Compiling`/`Downloading`/`Fresh` noise while preserving `error[...]` / `warning:` / `FAILED` / `test result:` diagnostics. verified: src/compress/rules/cargo.ts strips Compiling/Downloading/Fresh/Finished noise while preserving diagnostics
+- [x] AC3: `src/compress/registry.ts` routes `cargo` commands to `compressCargo`, and `test/compress.test.ts` verifies both passing and failing `cargo` outputs. verified: src/compress/registry.ts routes cargo commands and 28/28 compress tests pass
 
 ## Steps
 
-- [ ] Update `.github/workflows/ci.yml` so `22.5.0` runs `typecheck`, `build`, and `smoke-tarball` while `node 22` runs the full suite (AC1)
-- [ ] Create `src/compress/rules/cargo.ts` and wire `cargo` into `src/compress/registry.ts` (AC2, AC3)
-- [ ] Add `cargo` unit tests in `test/compress.test.ts` and verify `npm run typecheck` and `npm test` (AC3)
+- [x] Update `.github/workflows/ci.yml` so `22.5.0` runs `typecheck`, `build`, and `smoke-tarball` while `node 22` runs the full suite (AC1)
+- [x] Create `src/compress/rules/cargo.ts` and wire `cargo` into `src/compress/registry.ts` (AC2, AC3)
+- [x] Add `cargo` unit tests in `test/compress.test.ts` and verify `npm run typecheck` and `npm test` (AC3)
 
 ## Risks
 
