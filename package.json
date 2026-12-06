@@ -34,18 +34,18 @@
     "context-gatekeeper-mcp": "./dist/src/cli.js"
   },
   "files": [
-    "dist",
+    "dist/src",
     "README.md",
     "docs/ARCHITECTURE.md",
     "LICENSE"
   ],
   "scripts": {
-    "build": "tsc",
+    "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "pretest": "npm run build",
     "test": "node --no-warnings ./node_modules/vitest/vitest.mjs run",
     "bench": "node --no-warnings ./node_modules/tsx/dist/cli.mjs benchmarks/run.ts",
-    "prepublishOnly": "npm run typecheck && npm run build && npm test && npm run bench"
+    "prepublishOnly": "npm run typecheck && npm run build && npm test && npm run bench && node scripts/smoke-tarball.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
