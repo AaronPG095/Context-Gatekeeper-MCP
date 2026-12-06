@@ -1,7 +1,7 @@
 ---
 title: Plan - Feature: v1.0 Selective PreToolUse Hook CI Benchmark and npm Release Prep
 ticket: local://CGK:CGK-Plan-v1-0-Selective-PreToolUse-Hook-CI-Benchmark-and-npm-Release-Prep-2026-12
-status: in-progress
+status: shipped
 priority: 
 state: 
 due: 
@@ -19,6 +19,7 @@ reviewVerdict: pass
 reviewSession: 6be6cbe8-fe21-4471-830e-cda654f0f410
 baseBranch: main
 reviewFingerprint: 8d6bdf1d179153fb12a92dc2195271ac05df13e7fb0744475d0682c532f39830
+pr: https://github.com/AaronPG095/Context-Gatekeeper-MCP/pull/28
 ---
 # v1.0 Selective PreToolUse Hook CI Benchmark and npm Release Prep
 
