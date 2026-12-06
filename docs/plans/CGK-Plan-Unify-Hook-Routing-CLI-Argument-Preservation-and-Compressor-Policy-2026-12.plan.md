@@ -1,7 +1,7 @@
 ---
 title: Plan - Feature: Unify Hook Routing CLI Argument Preservation and Compressor Policy
 ticket: local://CGK:CGK-Plan-Unify-Hook-Routing-CLI-Argument-Preservation-and-Compressor-Policy-2026-12
-status: in-progress
+status: shipped
 priority: 
 state: 
 due: 
@@ -20,6 +20,7 @@ reviewVerdict: pass
 reviewSession: f5c9ef3f-c696-4c25-ac04-02d03fd0f76a
 baseBranch: main
 reviewFingerprint: 496dab8358dec920e9092a1714ead4ab8bbb3b92f8bc2d7d87ae6789d775dde6
+pr: https://github.com/AaronPG095/Context-Gatekeeper-MCP/pull/30
 ---
 # Unify Hook Routing CLI Argument Preservation and Compressor Policy
 
