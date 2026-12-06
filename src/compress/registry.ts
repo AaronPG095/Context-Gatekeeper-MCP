@@ -28,7 +28,18 @@ export interface CompressedOutput {
 }
 
 const SHELL_GLUE_RE =
-  /^(?:cd|set-location|push-location|pop-location|pushd|popd|true|exit(?:\s+\$?\w+)?)\b/i;
+  /^(?:cd|set-location|push-location|pop-location|pushd|popd|true|exit(?:\s+\$?\w+)?|stop-process|start-sleep)\b/i;
+const ENV_ASSIGN_RE = /^(?:\$env:\w+\s*=|(?:set|export)\s+\w+=)/i;
+
+function unwrapShellInvocation(command: string): string {
+  const shellPrefix = /^\s*(?:powershell(?:\.exe)?\s+(?:[^\s"';&|]+\s+)*?-(?:command|c)|cmd(?:\.exe)?\s+\/c)\s+/i;
+  const prefix = shellPrefix.exec(command);
+  if (!prefix) return command;
+
+  const payload = command.slice(prefix[0].length);
+  const quoted = /^(?:"((?:[^"\\`]|[\\`][\s\S])*)"|'([^']*)')\s*$/.exec(payload);
+  return quoted?.[1] ?? quoted?.[2] ?? command;
+}
 
 function splitShellSegments(command: string): string[] {
   const rawSegments: string[] = [];
@@ -79,7 +90,7 @@ function splitShellSegments(command: string): string[] {
     let seg = raw.trim();
     // Unwrap PowerShell `if ($LASTEXITCODE ...) { ... }` wrappers around chained steps.
     seg = seg.replace(/^if\s*\([^)]*\)\s*\{\s*/i, '').replace(/\s*\}+\s*$/, '').trim();
-    if (!seg || SHELL_GLUE_RE.test(seg)) continue;
+    if (!seg || SHELL_GLUE_RE.test(seg) || ENV_ASSIGN_RE.test(seg)) continue;
     cleaned.push(seg);
   }
   return cleaned;
@@ -131,7 +142,7 @@ function matchSegmentRule(segment: string): Exclude<CompressorRuleName, 'generic
  * incompatible commands (so narrow rules never swallow output from chained tools).
  */
 export function selectRule(command: string): CompressorRuleName {
-  const segments = splitShellSegments(command);
+  const segments = splitShellSegments(unwrapShellInvocation(command));
   if (segments.length === 0) return 'generic';
 
   const rules = segments.map(matchSegmentRule);

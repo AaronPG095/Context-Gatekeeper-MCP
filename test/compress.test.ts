@@ -200,6 +200,18 @@ describe('compressOutput', () => {
     expect(selectRule('tsc -p tsconfig.a.json && tsc -p tsconfig.b.json')).toBe('tsc');
   });
 
+  it.each([
+    ['$env:PATH = "C:\\Program Files\\Go\\bin;" + $env:PATH; go test -v ./...', 'go'],
+    ['powershell -NoProfile -Command "Stop-Process -Name TokenHUD -Force; Start-Sleep -Milliseconds 300; dotnet build TokenHud.slnx"', 'dotnet'],
+    ['cmd /c "git status -s"', 'git'],
+    ["PowerShell.exe -c 'go test -v ./...'", 'go'],
+    ['cmd.exe /C "set MODE=test && git status -s"', 'git'],
+    ['export MODE=test; go test -v ./...', 'go'],
+    ['cmd /c "git status -s" && echo "done"', 'generic'],
+  ])('selects the compressor for %s', (command, rule) => {
+    expect(selectRule(command)).toBe(rule);
+  });
+
   it('caps total inline diff lines across multi-file git diffs', () => {
     const lines: Array<{ stream: 'stdout'; text: string }> = [];
     for (let f = 1; f <= 6; f += 1) {

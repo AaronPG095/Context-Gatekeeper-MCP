@@ -1,4 +1,4 @@
-import { statSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -56,6 +56,19 @@ function safeFileSize(rootDir: string, relFile: string): number {
   } catch {
     return 0;
   }
+}
+
+function readPackageVersion(): string {
+  for (const path of ['../../package.json', '../package.json']) {
+    try {
+      const pkg = JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8')) as
+        { version?: unknown } | null;
+      if (typeof pkg?.version === 'string' && pkg.version) return pkg.version;
+    } catch {
+      // Try the next package location if this one cannot be read or parsed.
+    }
+  }
+  return '1.0.0';
 }
 
 /**
@@ -146,7 +159,7 @@ export function createGatekeeperServer(
 
   const server = new McpServer({
     name: 'context-gatekeeper-mcp',
-    version: '0.9.0',
+    version: readPackageVersion(),
   });
 
   server.registerTool(

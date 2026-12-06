@@ -14,6 +14,7 @@ import {
   TelemetryStore,
   aggregateStats,
   formatStatsReport,
+  formatStatsSuggestions,
   pruneStaleCacheDbs,
 } from '../src/store/telemetry.js';
 
@@ -34,6 +35,18 @@ afterEach(() => {
 });
 
 describe('TelemetryStore and stats aggregation', () => {
+  it('displays the top 10 inflated artifacts and counts the omitted rows', () => {
+    const inflatedArtifacts = Array.from({ length: 12 }, (_, index) => ({
+      id: `artifact-${index + 1}`, command: 'rg test', cwd: 'repo',
+      raw_bytes: 10, summary_bytes: 30 - index, created_at: 0,
+    }));
+    const report = formatStatsSuggestions({ genericCommands: [], inflatedArtifacts, topHeavyCalls: [] });
+    expect(report.match(/^  - artifact-/gm)).toHaveLength(10);
+    expect(report).toContain('  - artifact-10 ');
+    expect(report).not.toMatch(/artifact-1[12] /);
+    expect(report).toContain('\n  - ... (+2 more)\n');
+  });
+
   it('reports ranked suggestions across cached databases and honors days and JSON', async () => {
     const cacheDir = makeTempDir('cgk-suggestions-');
     const paths = ['a.db', 'b.db'].map((file) => join(cacheDir, file));
