@@ -3,7 +3,7 @@
 A local-first **MCP server + CLI proxy** for coding agents (**Claude Code**, **OpenAI Codex**, **Google Antigravity / Gemini**, and **Cursor**) that cuts token burn by **89–97%** on verbose tool outputs and multi-file code exploration—without sacrificing accuracy.
 
 - **Zero native build dependencies on Windows:** Runs on **Node.js 22+** using built-in `node:sqlite` (FTS5) and `web-tree-sitter` (WASM).
-- **v0.9.0:** Search output caps, bounded navigation responses, and local telemetry suggestions. The six-tool `tools/list` payload stays under **900 `o200k_base` tokens**.
+- **v1.0.0:** Selective opt-in `PreToolUse` hook (`hook pre-tool-use`), CI benchmark regression gate, and npm package release prep. The six-tool `tools/list` payload stays under **900 `o200k_base` tokens**.
 
 ---
 
@@ -22,6 +22,12 @@ A local-first **MCP server + CLI proxy** for coding agents (**Claude Code**, **O
 
 ## Quickstart
 
+### Zero-Clone (`npx`)
+```powershell
+npx -y context-gatekeeper-mcp
+```
+
+### Local Clone
 ```powershell
 git clone https://github.com/AaronPG095/Context-Gatekeeper-MCP.git
 cd Context-Gatekeeper-MCP
@@ -39,7 +45,28 @@ node --no-warnings dist/src/cli.js fetch art_1a2b3c4d --query CS1002 --context 3
 
 ## Drop-In MCP Client Configs (Windows / PowerShell-Safe)
 
-Replace `<path-to-context-gatekeeper-mcp>` with your clone path (or use `npx -y context-gatekeeper-mcp` once published to npm).
+Use `npx -y context-gatekeeper-mcp` (once published to npm) or replace `<path-to-context-gatekeeper-mcp>` with your clone path.
+
+### Selective Opt-In `PreToolUse` Hook
+To auto-route **only** standalone, proven summary-sufficient commands (`dotnet`, `vitest`, `tsc`, `pytest`) without touching pipes, chains, redirects, or other commands:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Shell|RunCommand",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "context-gatekeeper-mcp hook pre-tool-use"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
 
 ### Antigravity / Gemini (`~/.gemini/config/mcp_config.json`)
 ```json

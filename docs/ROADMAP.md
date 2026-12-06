@@ -23,9 +23,9 @@ Prioritized token-efficiency improvements beyond **v0.1.1**.
 - [x] **Codex Blueprint Slice 3 re-measurement:** Re-ran `v0.9.0` live MCP stdio vs. raw shell across summary-sufficient and `run_compact(..., query)` exact-evidence tasks (92.6%–99.8% token reduction, 0 recovery round-trips; nested Codex CLI trials blocked by sandbox).
 
 ### Milestone 3 (`v0.9.0` / `v1.0.0`) — Selective Hooks, Self-Auditing Stats & npm Release
-- [ ] **Selective opt-in `PreToolUse` hook:** Auto-route *only* proven summary-sufficient commands (`dotnet`, `vitest`, `tsc`, `pytest`), respecting Slice 1's no-go on blind interception.
-- [ ] **CI benchmark check:** Guard against token regressions.
-- [ ] **Public `v1.0.0` npm release:** Publish `context-gatekeeper-mcp` for zero-clone `npx -y context-gatekeeper-mcp` usage.
+- [x] **Selective opt-in `PreToolUse` hook:** Auto-route *only* proven summary-sufficient commands (`dotnet`, `vitest`, `tsc`, `pytest`), respecting Slice 1's no-go on blind interception (`context-gatekeeper-mcp hook pre-tool-use`).
+- [x] **CI benchmark check:** Guard against token regressions (`.github/workflows/ci.yml` running `typecheck`, `build`, `test`, and `bench`).
+- [ ] **Public `v1.0.0` npm release:** Publish `context-gatekeeper-mcp` for zero-clone `npx -y context-gatekeeper-mcp` usage (`v1.0.0` release prep & `.github/workflows/publish.yml` merged; awaiting `npm login` / `NPM_TOKEN` publish).
 
 ---
 

@@ -1,7 +1,7 @@
 ---
 title: Plan - Feature: v1.0 Selective PreToolUse Hook CI Benchmark and npm Release Prep
 ticket: local://CGK:CGK-Plan-v1-0-Selective-PreToolUse-Hook-CI-Benchmark-and-npm-Release-Prep-2026-12
-status: planned
+status: in-progress
 priority: 
 state: 
 due: 
@@ -11,6 +11,9 @@ impact:
 dependsOn: 
 devTicketKey: CGK:CGK-Plan-v1-0-Selective-PreToolUse-Hook-CI-Benchmark-and-npm-Release-Prep-2026-12
 agent: Codex
+branch: feat/v1-0-hook-ci-release
+worktree: Context-Gatekeeper-MCP
+startedAt: 2026-12-06
 ---
 # v1.0 Selective PreToolUse Hook CI Benchmark and npm Release Prep
 
@@ -28,13 +31,13 @@ None
 
 ## Acceptance criteria
 
-- [ ] AC1: `context-gatekeeper-mcp hook pre-tool-use` rewrites only standalone `dotnet`, `vitest`, `tsc`, and `pytest` commands (passing through pipes, chains, redirects, subshells, non-shell tools, and invalid JSON) with unit tests in `test/hook.test.ts` passing.
-- [ ] AC2: `.github/workflows/ci.yml` runs `npm ci`, `npm run typecheck`, `npm run build`, `npm test`, and `npm run bench` on Node 22 for PRs and pushes to `main`.
-- [ ] AC3: `v1.0.0` npm release prep (`LICENSE`, `package.json` metadata + `1.0.0`, `.github/workflows/publish.yml`, `README.md` `npx` + hook docs, `docs/ROADMAP.md` updates) passes `npm pack --dry-run` and all local checks.
+- [x] AC1: `context-gatekeeper-mcp hook pre-tool-use` rewrites only standalone `dotnet`, `vitest`, `tsc`, and `pytest` commands (passing through pipes, chains, redirects, subshells, non-shell tools, and invalid JSON) with unit tests in `test/hook.test.ts` passing. verified: test/hook.test.ts (5/5) and live CLI execFileSync pipe smoke test passed
+- [x] AC2: `.github/workflows/ci.yml` runs `npm ci`, `npm run typecheck`, `npm run build`, `npm test`, and `npm run bench` on Node 22 for PRs and pushes to `main`. verified: Added .github/workflows/ci.yml running typecheck, build, test, and bench on Node 22
+- [x] AC3: `v1.0.0` npm release prep (`LICENSE`, `package.json` metadata + `1.0.0`, `.github/workflows/publish.yml`, `README.md` `npx` + hook docs, `docs/ROADMAP.md` updates) passes `npm pack --dry-run` and all local checks. verified: Added LICENSE, package.json 1.0.0 metadata, publish.yml, README.md, ROADMAP.md; npm pack --dry-run (103 files) passed
 
 ## Steps
 
-- [ ] Implement `src/hook.ts`, wire `hook pre-tool-use` in `src/cli.ts`, and add `test/hook.test.ts` (AC1)
+- [x] Implement `src/hook.ts`, wire `hook pre-tool-use` in `src/cli.ts`, and add `test/hook.test.ts` (AC1)
 - [ ] Add `.github/workflows/ci.yml` benchmark & test CI workflow (AC2)
 - [ ] Add `LICENSE`, `.github/workflows/publish.yml`, `package.json` `1.0.0` metadata, `README.md`, and `docs/ROADMAP.md` updates (AC3)
 
