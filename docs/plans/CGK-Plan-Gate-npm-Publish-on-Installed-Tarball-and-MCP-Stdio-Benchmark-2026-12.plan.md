@@ -1,7 +1,7 @@
 ---
 title: Plan - Feature: Gate npm Publish on Installed Tarball and MCP Stdio Benchmark
 ticket: local://CGK:CGK-Plan-Gate-npm-Publish-on-Installed-Tarball-and-MCP-Stdio-Benchmark-2026-12
-status: in-progress
+status: shipped
 priority: 
 state: 
 due: 
@@ -20,6 +20,7 @@ reviewVerdict: pass
 reviewSession: c76f0984-c8d4-4b84-8f28-9e90280b64db
 baseBranch: main
 reviewFingerprint: cf4b96d769a2d02238c3a7c61de72374dd85d9334bd33b9dc2737c1b9b45aa9b
+pr: https://github.com/AaronPG095/Context-Gatekeeper-MCP/pull/33
 ---
 # Gate npm Publish on Installed Tarball and MCP Stdio Benchmark
 
