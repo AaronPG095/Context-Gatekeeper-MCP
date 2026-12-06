@@ -34,6 +34,7 @@ Usage:
   context-gatekeeper-mcp run <command...>                     Run command & print compact summary
   context-gatekeeper-mcp fetch <artifact_id> [--query <q>] [--range <a..b>] [--context <n>] [--max-lines <n>]
   context-gatekeeper-mcp stats [--all] [--days <n>] [--json] [--suggestions] [--prune]  Show/prune local telemetry
+  context-gatekeeper-mcp hook pre-tool-use                    Selective PreToolUse stdin/stdout JSON hook
 `);
 }
 
@@ -213,6 +214,12 @@ async function main(): Promise<void> {
 
   if (sub === 'stats') {
     await runStatsCli(rest.slice(1), rootDir, dbPath);
+    return;
+  }
+
+  if (sub === 'hook' && rest[1] === 'pre-tool-use') {
+    const { runPreToolUseHookCli } = await import('./hook.js');
+    await runPreToolUseHookCli();
     return;
   }
 

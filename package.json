@@ -1,6 +1,28 @@
 {
   "name": "context-gatekeeper-mcp",
-  "version": "0.9.0",
+  "version": "1.0.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AaronPG095/Context-Gatekeeper-MCP.git"
+  },
+  "homepage": "https://github.com/AaronPG095/Context-Gatekeeper-MCP#readme",
+  "bugs": {
+    "url": "https://github.com/AaronPG095/Context-Gatekeeper-MCP/issues"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "context",
+    "tokens",
+    "tree-sitter",
+    "sqlite",
+    "fts5",
+    "cli",
+    "codex",
+    "claude-code",
+    "antigravity"
+  ],
   "description": "Local-first MCP server & CLI proxy that compresses verbose tool outputs into SQLite FTS5 and provides AST symbol navigation.",
   "type": "module",
   "engines": {
@@ -14,14 +36,16 @@
   "files": [
     "dist",
     "README.md",
-    "docs/ARCHITECTURE.md"
+    "docs/ARCHITECTURE.md",
+    "LICENSE"
   ],
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "pretest": "npm run build",
     "test": "node --no-warnings ./node_modules/vitest/vitest.mjs run",
-    "bench": "node --no-warnings ./node_modules/tsx/dist/cli.mjs benchmarks/run.ts"
+    "bench": "node --no-warnings ./node_modules/tsx/dist/cli.mjs benchmarks/run.ts",
+    "prepublishOnly": "npm run typecheck && npm run build && npm test && npm run bench"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
