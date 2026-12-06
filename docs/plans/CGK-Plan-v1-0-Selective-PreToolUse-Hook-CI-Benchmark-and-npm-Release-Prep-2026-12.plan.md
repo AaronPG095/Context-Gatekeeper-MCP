@@ -38,8 +38,8 @@ None
 ## Steps
 
 - [x] Implement `src/hook.ts`, wire `hook pre-tool-use` in `src/cli.ts`, and add `test/hook.test.ts` (AC1)
-- [ ] Add `.github/workflows/ci.yml` benchmark & test CI workflow (AC2)
-- [ ] Add `LICENSE`, `.github/workflows/publish.yml`, `package.json` `1.0.0` metadata, `README.md`, and `docs/ROADMAP.md` updates (AC3)
+- [x] Add `.github/workflows/ci.yml` benchmark & test CI workflow (AC2)
+- [x] Add `LICENSE`, `.github/workflows/publish.yml`, `package.json` `1.0.0` metadata, `README.md`, and `docs/ROADMAP.md` updates (AC3)
 
 ## Risks
 
