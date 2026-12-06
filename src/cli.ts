@@ -146,15 +146,15 @@ async function runCliProxy(
         argv: process.platform === 'win32' && args.length > 1 ? args : undefined,
       });
       const header = `artifact_id=${res.artifact_id} exit=${res.exit_code} rule=${res.rule}`;
-      console.log(header);
-      console.log(res.summary);
+      const text = `${header}\n${res.summary}\n`;
+      process.stdout.write(text);
       try {
-        const rawBytes = store.getArtifact(res.artifact_id)?.raw_bytes ?? header.length + res.summary.length + 1;
         telemetry.recordEvent({
           tool: 'run_compact',
           target: res.rule,
-          baselineChars: Math.max(rawBytes, header.length + res.summary.length + 1),
-          returnedChars: header.length + res.summary.length + 1,
+          artifactId: res.artifact_id,
+          baselineChars: store.getArtifact(res.artifact_id)?.raw_chars ?? 0,
+          returnedChars: text.length,
           durationMs: Date.now() - started,
         });
       } catch {
@@ -196,14 +196,15 @@ async function runCliProxy(
         context_lines: contextLines,
         max_lines: maxLines,
       });
-      console.log(res.content);
+      const text = `${res.content}\n`;
+      process.stdout.write(text);
       try {
-        const rawBytes = store.getArtifact(artifactId)?.raw_bytes ?? res.content.length;
         telemetry.recordEvent({
           tool: 'fetch_chunk',
           target: res.mode,
-          baselineChars: Math.max(rawBytes, res.content.length),
-          returnedChars: res.content.length,
+          artifactId,
+          baselineChars: 0,
+          returnedChars: text.length,
           durationMs: Date.now() - started,
         });
       } catch {

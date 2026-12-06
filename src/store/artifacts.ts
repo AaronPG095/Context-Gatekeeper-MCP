@@ -15,6 +15,7 @@ export interface ArtifactRecord {
   exit_code: number;
   duration_ms: number;
   raw_bytes: number;
+  raw_chars: number | null;
   raw_lines: number;
   summary_bytes: number;
   summary_text: string;
@@ -72,14 +73,15 @@ export class ArtifactStore {
       (sum, line) => sum + Buffer.byteLength(line.text, 'utf8') + 1,
       0,
     );
+    const rawChars = input.lines.reduce((sum, line) => sum + line.text.length + 1, 0);
     const summaryBytes = Buffer.byteLength(input.summaryText, 'utf8');
     const maxArtifacts = input.maxArtifacts ?? 200;
 
     const insertArtifact = this.db.prepare(`
       INSERT INTO artifacts (
         id, command, cwd, exit_code, duration_ms,
-        raw_bytes, raw_lines, summary_bytes, summary_text, rule, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        raw_bytes, raw_chars, raw_lines, summary_bytes, summary_text, rule, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const insertLine = this.db.prepare(`
       INSERT INTO artifact_lines (artifact_id, line_no, stream, text)
@@ -95,6 +97,7 @@ export class ArtifactStore {
         input.exitCode,
         Math.round(input.durationMs),
         rawBytes,
+        rawChars,
         input.lines.length,
         summaryBytes,
         input.summaryText,
@@ -123,6 +126,7 @@ export class ArtifactStore {
       exit_code: input.exitCode,
       duration_ms: Math.round(input.durationMs),
       raw_bytes: rawBytes,
+      raw_chars: rawChars,
       raw_lines: input.lines.length,
       summary_bytes: summaryBytes,
       summary_text: input.summaryText,

@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
@@ -111,6 +112,50 @@ describe('TelemetryStore and stats aggregation', () => {
     expect(report).toContain('Top Heavy Calls');
   });
 
+  it('migrates historical events and identifies their measurement alongside new events', () => {
+    const dbPath = join(makeTempDir('cgk-legacy-'), 'legacy.db');
+    const legacy = new DatabaseSync(dbPath);
+    try {
+      legacy.exec(`
+        CREATE TABLE tool_events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          tool TEXT NOT NULL,
+          target TEXT NOT NULL,
+          baseline_chars INTEGER NOT NULL,
+          returned_chars INTEGER NOT NULL,
+          duration_ms INTEGER NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+        INSERT INTO tool_events(tool, target, baseline_chars, returned_chars, duration_ms, created_at)
+        VALUES ('run_compact', 'generic', 21, 17, 5, 1);
+      `);
+    } finally {
+      legacy.close();
+    }
+
+    const db = openDatabase(dbPath);
+    try {
+      new TelemetryStore(db).recordEvent({
+        tool: 'run_compact', target: 'generic', baselineChars: 4, returnedChars: 22,
+        durationMs: 8, createdAt: 2,
+      });
+    } finally {
+      db.close();
+    }
+
+    const summary = aggregateStats([dbPath]);
+    expect(summary).toMatchObject({
+      calls: 2, legacyCalls: 1, baselineChars: 25, returnedChars: 39, savedTokens: -3.5,
+    });
+    expect(summary.topHeavyCalls).toMatchObject([
+      { measurement: 'utf16_chars', returnedChars: 22 },
+      { measurement: 'legacy_mixed', returnedChars: 17, baselineTokens: 5.25, artifactId: null },
+    ]);
+    expect(aggregateStats([dbPath], { sinceMs: 2 }).legacyCalls).toBe(0);
+    expect(formatStatsReport(summary)).toContain('estimated tokens (net savings ~-3.5');
+    expect(formatStatsReport(summary)).toContain('1 legacy calls measured with mixed byte/character');
+  });
+
   it('records meta root_dir, filters by sinceMs, and computes token savings', () => {
     const dir = makeTempDir('cgk-telemetry-');
     const dbPath = join(dir, 'repo-a.db');
@@ -210,20 +255,17 @@ describe('TelemetryStore and stats aggregation', () => {
   it('instruments MCP tools without exceeding schema token budget and serves stats CLI', async () => {
     const ws = makeTempDir('cgk-mcp-tel-');
     const dbPath = join(ws, 'tel.db');
-    writeFileSync(
-      join(ws, 'sample.ts'),
-      [
-        '// Padding comment to make the full file noticeably larger than one function.',
-        'export function helperA(): number {',
-        '  return 1;',
-        '}',
-        '',
-        'export function helperB(): number {',
-        '  return 2;',
-        '}',
-      ].join('\n'),
-      'utf8',
-    );
+    const source = [
+      '// Padding with Unicode: 雪 🌨',
+      'export function helperA(): number {',
+      '  return 1;',
+      '}',
+      '',
+      'export function helperB(): number {',
+      '  return 2;',
+      '}',
+    ].join('\n');
+    writeFileSync(join(ws, 'sample.ts'), source, 'utf8');
 
     const instance = createGatekeeperServer({ rootDir: ws, dbPath });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -243,7 +285,7 @@ describe('TelemetryStore and stats aggregation', () => {
       const outlineText = (outline.content as Array<{ text: string }>)[0].text;
       expect(outlineText).toContain('helperB');
       expect(outlineText).not.toContain('helperA');
-      await client.callTool({
+      const read = await client.callTool({
         name: 'read_symbol',
         arguments: { file: 'sample.ts', symbol: 'helperA' },
       });
@@ -254,7 +296,10 @@ describe('TelemetryStore and stats aggregation', () => {
         'read_symbol',
         'symbol_outline',
       ]);
-      expect(summary.baselineChars).toBeGreaterThanOrEqual(summary.returnedChars);
+      expect(summary.baselineChars).toBe(source.length * 2);
+      expect(summary.returnedChars).toBe(
+        outlineText.length + (read.content as Array<{ text: string }>)[0].text.length,
+      );
     } finally {
       await client.close();
       instance.close();

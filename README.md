@@ -134,7 +134,11 @@ node dist/src/cli.js stats --suggestions --days 7
 node dist/src/cli.js stats --prune
 ```
 
-`stats --suggestions` scans all cached databases by default. It shows the five generic commands with the most cumulative summary bytes, artifacts whose summaries are larger than their raw output, and the five tool calls that returned the most characters. Add `--json` for JSON output.
+Telemetry counts characters as UTF-16 code units (JavaScript string length). The raw command baseline counts each stored output line plus one LF. Response counts include the full MCP text payload or CLI stdout, including formatting and any trailing newline. Each `run_compact` artifact contributes its raw baseline once. Every `fetch_chunk` response adds to that artifact's rule total and contributes zero additional baseline. Time filters select events by their own timestamps, so a period can include follow-up costs from runs outside the period.
+
+Stats estimate one token per four characters. Negative net savings show that the responses exceeded the baseline. Legacy events remain in the totals and are identified as `legacy_mixed` because older versions mixed byte and character baselines and clamped them to at least the response length.
+
+`stats --suggestions` scans all cached databases by default. It shows the five generic commands with the most cumulative summary bytes, artifacts whose summaries are larger than their raw output in bytes, and the five tool calls that returned the most characters. Add `--json` for JSON output.
 
 | Scenario | Raw Tokens | Gatekeeper Tokens | Reduction | Diagnostics |
 | :--- | ---: | ---: | ---: | :---: |

@@ -15,6 +15,7 @@ export type ToolName =
 export interface RecordToolEventInput {
   tool: ToolName;
   target: string;
+  artifactId?: string;
   baselineChars: number;
   returnedChars: number;
   durationMs: number;
@@ -41,6 +42,8 @@ export interface ToolStatsRow {
 export interface RuleStatsRow {
   rule: string;
   calls: number;
+  baselineChars: number;
+  returnedChars: number;
   baselineTokens: number;
   returnedTokens: number;
   savedTokens: number;
@@ -51,6 +54,8 @@ export interface HeavyCallRow {
   repo: string;
   tool: string;
   target: string;
+  artifactId: string | null;
+  measurement: 'utf16_chars' | 'legacy_mixed';
   baselineTokens: number;
   returnedTokens: number;
   returnedChars: number;
@@ -62,6 +67,7 @@ export interface RepoStatsSummary {
   dbPath: string;
   rootDir: string;
   calls: number;
+  legacyCalls: number;
   baselineChars: number;
   returnedChars: number;
   baselineTokens: number;
@@ -77,6 +83,7 @@ export interface RepoStatsSummary {
 export interface AggregateStatsSummary {
   repos: RepoStatsSummary[];
   calls: number;
+  legacyCalls: number;
   baselineChars: number;
   returnedChars: number;
   baselineTokens: number;
@@ -106,7 +113,7 @@ interface StatsSuggestions {
 }
 
 function estimateTokens(chars: number): number {
-  return Math.round(chars / 4);
+  return chars / 4;
 }
 
 function calcSavedPct(baselineTokens: number, savedTokens: number): number {
@@ -138,16 +145,19 @@ export class TelemetryStore {
 
   recordEvent(input: RecordToolEventInput): void {
     const returnedChars = Math.max(0, Math.round(input.returnedChars));
-    const baselineChars = Math.max(returnedChars, Math.round(input.baselineChars));
+    const baselineChars = Math.max(0, Math.round(input.baselineChars));
     const durationMs = Math.max(0, Math.round(input.durationMs));
     const createdAt = input.createdAt ?? Date.now();
 
     this.db
       .prepare(
-        `INSERT INTO tool_events(tool, target, baseline_chars, returned_chars, duration_ms, created_at)
-         VALUES(?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO tool_events(
+           tool, target, baseline_chars, returned_chars, duration_ms, created_at,
+           measurement, artifact_id, rule
+         ) VALUES(?, ?, ?, ?, ?, ?, 'utf16_chars', ?, (SELECT rule FROM artifacts WHERE id = ?))`,
       )
-      .run(input.tool, input.target, baselineChars, returnedChars, durationMs, createdAt);
+      .run(input.tool, input.target, baselineChars, returnedChars, durationMs, createdAt,
+        input.artifactId ?? null, input.artifactId ?? null);
   }
 
   getSummary(dbPath: string, options: StatsOptions = {}): RepoStatsSummary {
@@ -159,6 +169,7 @@ export class TelemetryStore {
         `SELECT
            tool,
            COUNT(*) AS calls,
+           SUM(measurement = 'legacy_mixed') AS legacy_calls,
            COALESCE(SUM(baseline_chars), 0) AS baseline_chars,
            COALESCE(SUM(returned_chars), 0) AS returned_chars,
            COALESCE(AVG(duration_ms), 0) AS avg_duration_ms
@@ -170,6 +181,7 @@ export class TelemetryStore {
       .all(sinceMs) as Array<{
       tool: string;
       calls: number;
+      legacy_calls: number;
       baseline_chars: number;
       returned_chars: number;
       avg_duration_ms: number;
@@ -178,7 +190,7 @@ export class TelemetryStore {
     const byTool: ToolStatsRow[] = toolRows.map((row) => {
       const baselineTokens = estimateTokens(row.baseline_chars);
       const returnedTokens = estimateTokens(row.returned_chars);
-      const savedTokens = Math.max(0, baselineTokens - returnedTokens);
+      const savedTokens = baselineTokens - returnedTokens;
       return {
         tool: row.tool,
         calls: row.calls,
@@ -195,18 +207,20 @@ export class TelemetryStore {
     const ruleRows = this.db
       .prepare(
         `SELECT
-           target AS rule,
+           CASE WHEN tool = 'run_compact' THEN target ELSE rule END AS attributed_rule,
            COUNT(*) AS calls,
+           SUM(tool = 'run_compact') AS runs,
            COALESCE(SUM(baseline_chars), 0) AS baseline_chars,
            COALESCE(SUM(returned_chars), 0) AS returned_chars
          FROM tool_events
-         WHERE tool = 'run_compact' AND created_at >= ?
-         GROUP BY target
-         ORDER BY calls DESC, target ASC`,
+         WHERE (tool = 'run_compact' OR rule IS NOT NULL) AND created_at >= ?
+         GROUP BY attributed_rule
+         ORDER BY calls DESC, attributed_rule ASC`,
       )
       .all(sinceMs) as Array<{
-      rule: string;
+      attributed_rule: string;
       calls: number;
+      runs: number;
       baseline_chars: number;
       returned_chars: number;
     }>;
@@ -214,10 +228,12 @@ export class TelemetryStore {
     const byRule: RuleStatsRow[] = ruleRows.map((row) => {
       const baselineTokens = estimateTokens(row.baseline_chars);
       const returnedTokens = estimateTokens(row.returned_chars);
-      const savedTokens = Math.max(0, baselineTokens - returnedTokens);
+      const savedTokens = baselineTokens - returnedTokens;
       return {
-        rule: row.rule,
+        rule: row.attributed_rule,
         calls: row.calls,
+        baselineChars: row.baseline_chars,
+        returnedChars: row.returned_chars,
         baselineTokens,
         returnedTokens,
         savedTokens,
@@ -227,7 +243,7 @@ export class TelemetryStore {
 
     const heavyRows = this.db
       .prepare(
-        `SELECT tool, target, baseline_chars, returned_chars, duration_ms, created_at
+        `SELECT tool, target, artifact_id, measurement, baseline_chars, returned_chars, duration_ms, created_at
          FROM tool_events
          WHERE created_at >= ?
          ORDER BY returned_chars DESC, created_at DESC
@@ -236,6 +252,8 @@ export class TelemetryStore {
       .all(sinceMs) as Array<{
       tool: string;
       target: string;
+      artifact_id: string | null;
+      measurement: HeavyCallRow['measurement'];
       baseline_chars: number;
       returned_chars: number;
       duration_ms: number;
@@ -247,6 +265,8 @@ export class TelemetryStore {
       repo: repoLabel,
       tool: row.tool,
       target: row.target,
+      artifactId: row.artifact_id,
+      measurement: row.measurement,
       baselineTokens: estimateTokens(row.baseline_chars),
       returnedTokens: estimateTokens(row.returned_chars),
       returnedChars: row.returned_chars,
@@ -259,13 +279,14 @@ export class TelemetryStore {
     const returnedChars = byTool.reduce((sum, r) => sum + r.returnedChars, 0);
     const baselineTokens = estimateTokens(baselineChars);
     const returnedTokens = estimateTokens(returnedChars);
-    const savedTokens = Math.max(0, baselineTokens - returnedTokens);
-    const genericCalls = byRule.find((r) => r.rule === 'generic')?.calls ?? 0;
+    const savedTokens = baselineTokens - returnedTokens;
+    const genericCalls = ruleRows.find((r) => r.attributed_rule === 'generic')?.runs ?? 0;
 
     return {
       dbPath,
       rootDir,
       calls,
+      legacyCalls: toolRows.reduce((sum, row) => sum + row.legacy_calls, 0),
       baselineChars,
       returnedChars,
       baselineTokens,
@@ -346,7 +367,7 @@ export function aggregateStats(
   >();
   const ruleMap = new Map<
     string,
-    { calls: number; baselineTokens: number; returnedTokens: number }
+    { calls: number; baselineChars: number; returnedChars: number }
   >();
   const allHeavy: HeavyCallRow[] = [];
 
@@ -367,12 +388,12 @@ export function aggregateStats(
     for (const row of repo.byRule) {
       const prev = ruleMap.get(row.rule) ?? {
         calls: 0,
-        baselineTokens: 0,
-        returnedTokens: 0,
+        baselineChars: 0,
+        returnedChars: 0,
       };
       prev.calls += row.calls;
-      prev.baselineTokens += row.baselineTokens;
-      prev.returnedTokens += row.returnedTokens;
+      prev.baselineChars += row.baselineChars;
+      prev.returnedChars += row.returnedChars;
       ruleMap.set(row.rule, prev);
     }
     allHeavy.push(...repo.topHeavyCalls);
@@ -382,7 +403,7 @@ export function aggregateStats(
     .map(([tool, agg]) => {
       const baselineTokens = estimateTokens(agg.baselineChars);
       const returnedTokens = estimateTokens(agg.returnedChars);
-      const savedTokens = Math.max(0, baselineTokens - returnedTokens);
+      const savedTokens = baselineTokens - returnedTokens;
       return {
         tool,
         calls: agg.calls,
@@ -399,14 +420,16 @@ export function aggregateStats(
 
   const byRule: RuleStatsRow[] = [...ruleMap.entries()]
     .map(([rule, agg]) => {
-      const savedTokens = Math.max(0, agg.baselineTokens - agg.returnedTokens);
+      const baselineTokens = estimateTokens(agg.baselineChars);
+      const returnedTokens = estimateTokens(agg.returnedChars);
+      const savedTokens = baselineTokens - returnedTokens;
       return {
         rule,
-        calls: agg.calls,
-        baselineTokens: agg.baselineTokens,
-        returnedTokens: agg.returnedTokens,
+        ...agg,
+        baselineTokens,
+        returnedTokens,
         savedTokens,
-        savedPct: calcSavedPct(agg.baselineTokens, savedTokens),
+        savedPct: calcSavedPct(baselineTokens, savedTokens),
       };
     })
     .sort((a, b) => b.calls - a.calls || a.rule.localeCompare(b.rule));
@@ -418,12 +441,13 @@ export function aggregateStats(
   const returnedChars = repos.reduce((sum, r) => sum + r.returnedChars, 0);
   const baselineTokens = estimateTokens(baselineChars);
   const returnedTokens = estimateTokens(returnedChars);
-  const savedTokens = Math.max(0, baselineTokens - returnedTokens);
+  const savedTokens = baselineTokens - returnedTokens;
   const genericCalls = repos.reduce((sum, r) => sum + r.genericCalls, 0);
 
   return {
     repos,
     calls,
+    legacyCalls: repos.reduce((sum, repo) => sum + repo.legacyCalls, 0),
     baselineChars,
     returnedChars,
     baselineTokens,
@@ -516,15 +540,18 @@ export function formatStatsReport(summary: AggregateStatsSummary): string {
 
   const lines: string[] = [
     `Context Gatekeeper Stats (${activeRepos.length} active repo${activeRepos.length === 1 ? '' : 's'}${inactiveNote}, ${summary.calls} calls)`,
-    `Overall: ~${summary.baselineTokens.toLocaleString('en-US')} -> ~${summary.returnedTokens.toLocaleString('en-US')} est. tokens (saved ~${summary.savedTokens.toLocaleString('en-US')}, ${summary.savedPct}%)`,
+    `Overall: ~${summary.baselineTokens.toLocaleString('en-US')} -> ~${summary.returnedTokens.toLocaleString('en-US')} estimated tokens (net savings ~${summary.savedTokens.toLocaleString('en-US')}, ${summary.savedPct}%)`,
   ];
+  if (summary.legacyCalls > 0) {
+    lines.push(`Includes ${summary.legacyCalls} legacy calls measured with mixed byte/character baselines and an upward clamp.`);
+  }
 
   if (activeRepos.length > 0) {
     lines.push('', 'Repos:');
     for (const repo of activeRepos) {
       const label = basename(repo.rootDir) || repo.rootDir;
       lines.push(
-        `  - ${label}: ${repo.calls} calls | saved ~${repo.savedTokens.toLocaleString('en-US')} (${repo.savedPct}%) | generic=${repo.genericCalls}`,
+        `  - ${label}: ${repo.calls} calls | net savings ~${repo.savedTokens.toLocaleString('en-US')} estimated tokens (${repo.savedPct}%) | generic=${repo.genericCalls}`,
       );
     }
   }
@@ -533,7 +560,7 @@ export function formatStatsReport(summary: AggregateStatsSummary): string {
     lines.push('', 'By Tool:');
     for (const row of summary.byTool) {
       lines.push(
-        `  - ${row.tool}: ${row.calls} calls | ~${row.baselineTokens} -> ~${row.returnedTokens} tok (saved ${row.savedPct}%) | avg ${row.avgDurationMs}ms`,
+        `  - ${row.tool}: ${row.calls} calls | ~${row.baselineTokens} -> ~${row.returnedTokens} estimated tokens (net ~${row.savedTokens}) | avg ${row.avgDurationMs}ms`,
       );
     }
   }
@@ -543,16 +570,17 @@ export function formatStatsReport(summary: AggregateStatsSummary): string {
     for (const row of summary.byRule) {
       const note = row.rule === 'generic' ? ' [fallback candidate]' : '';
       lines.push(
-        `  - ${row.rule}: ${row.calls} calls | ~${row.baselineTokens} -> ~${row.returnedTokens} tok (saved ${row.savedPct}%)${note}`,
+        `  - ${row.rule}: ${row.calls} calls | ~${row.baselineTokens} -> ~${row.returnedTokens} estimated tokens (net ~${row.savedTokens})${note}`,
       );
     }
   }
 
   if (summary.topHeavyCalls.length > 0) {
-    lines.push('', 'Top Heavy Calls (returned tokens):');
+    lines.push('', 'Top Heavy Calls (estimated returned tokens):');
     for (const call of summary.topHeavyCalls) {
+      const legacy = call.measurement === 'legacy_mixed' ? ' [legacy]' : '';
       lines.push(
-        `  - [${call.repo}] ${call.tool} (${call.target}): ~${call.returnedTokens} tok (baseline ~${call.baselineTokens}, ${call.durationMs}ms)`,
+        `  - [${call.repo}] ${call.tool} (${call.target}): ~${call.returnedTokens} (baseline ~${call.baselineTokens}, ${call.durationMs}ms)${legacy}`,
       );
     }
   }
