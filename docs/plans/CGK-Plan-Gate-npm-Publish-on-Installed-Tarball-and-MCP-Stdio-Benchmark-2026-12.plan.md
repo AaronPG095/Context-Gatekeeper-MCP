@@ -1,7 +1,7 @@
 ---
 title: Plan - Feature: Gate npm Publish on Installed Tarball and MCP Stdio Benchmark
 ticket: local://CGK:CGK-Plan-Gate-npm-Publish-on-Installed-Tarball-and-MCP-Stdio-Benchmark-2026-12
-status: planned
+status: in-progress
 priority: 
 state: 
 due: 
@@ -12,6 +12,9 @@ dependsOn:
 blueprint: docs/architecture/CGK-Blueprint-Recursive-Improve-Phase-2026-12.md
 devTicketKey: CGK:CGK-Plan-Gate-npm-Publish-on-Installed-Tarball-and-MCP-Stdio-Benchmark-2026-12
 agent: Codex
+branch: feat/pr4-tarball-smoke-stdio-bench
+worktree: Context-Gatekeeper-MCP
+startedAt: 2026-12-06
 ---
 # Gate npm Publish on Installed Tarball and MCP Stdio Benchmark
 
@@ -29,15 +32,15 @@ None
 
 ## Acceptance criteria
 
-- [ ] AC1: `tsconfig.build.json` excludes `benchmarks/` from `dist/` and `npm pack` produces a clean tarball with no benchmark build output.
-- [ ] AC2: `scripts/smoke-tarball.mjs` installs the packed tarball into an isolated temp directory and verifies CLI exit codes, MCP initialization & version, WASM indexing, and `run_compact` -> `fetch_chunk` recovery.
-- [ ] AC3: `benchmarks/stdio-bench.ts` enforces the <900-token `tools/list` schema gate and MCP stdio evidence/token gates; `.github/workflows/ci.yml` and `.github/workflows/publish.yml` run both gates (and `publish.yml` publishes the verified tarball).
+- [x] AC1: `tsconfig.build.json` excludes `benchmarks/` from `dist/` and `npm pack` produces a clean tarball with no benchmark build output. verified: tsconfig.build.json excludes benchmarks/ from dist/; npm run build and npm pack verified clean
+- [x] AC2: `scripts/smoke-tarball.mjs` installs the packed tarball into an isolated temp directory and verifies CLI exit codes, MCP initialization & version, WASM indexing, and `run_compact` -> `fetch_chunk` recovery. verified: node scripts/smoke-tarball.mjs passed for context-gatekeeper-mcp@1.0.0
+- [x] AC3: `benchmarks/stdio-bench.ts` enforces the <900-token `tools/list` schema gate and MCP stdio evidence/token gates; `.github/workflows/ci.yml` and `.github/workflows/publish.yml` run both gates (and `publish.yml` publishes the verified tarball). verified: benchmarks/stdio-bench.ts (685-token schema, 85.2-87.8% stdio reduction) and ci.yml/publish.yml verified
 
 ## Steps
 
-- [ ] Add `tsconfig.build.json` and update `package.json` `build` / `prepublishOnly` scripts (AC1)
-- [ ] Create `scripts/smoke-tarball.mjs` and `benchmarks/stdio-bench.ts`, and wire into `benchmarks/run.ts` (AC2, AC3)
-- [ ] Update `.github/workflows/ci.yml` (Linux + Windows, Node `22.5.0` & `22`), `.github/workflows/publish.yml`, `README.md`, and `docs/ROADMAP.md` (AC1, AC2, AC3)
+- [x] Add `tsconfig.build.json` and update `package.json` `build` / `prepublishOnly` scripts (AC1)
+- [x] Create `scripts/smoke-tarball.mjs` and `benchmarks/stdio-bench.ts`, and wire into `benchmarks/run.ts` (AC2, AC3)
+- [x] Update `.github/workflows/ci.yml` (Linux + Windows, Node `22.5.0` & `22`), `.github/workflows/publish.yml`, `README.md`, and `docs/ROADMAP.md` (AC1, AC2, AC3)
 
 ## Risks
 

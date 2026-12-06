@@ -2,7 +2,7 @@
 
 A local-first **MCP server + CLI proxy** for coding agents (**Claude Code**, **OpenAI Codex**, **Google Antigravity / Gemini**, and **Cursor**) that cuts token burn by **89–97%** on verbose tool outputs and multi-file code exploration—without sacrificing accuracy.
 
-- **Zero native build dependencies on Windows:** Runs on **Node.js 22+** using built-in `node:sqlite` (FTS5) and `web-tree-sitter` (WASM).
+- **Zero native build dependencies on Windows:** Use the latest Node.js 22 release with built-in SQLite FTS5 support. Source indexing uses `web-tree-sitter` (WASM).
 - **v1.0.0:** Selective opt-in `PreToolUse` hook (`hook pre-tool-use`), CI benchmark regression gate, and npm package release prep. The six-tool `tools/list` payload stays under **900 `o200k_base` tokens**.
 
 ---
@@ -36,6 +36,16 @@ cd Context-Gatekeeper-MCP
 npm install
 npm run build
 ```
+
+### Package verification
+
+`npm run build` emits runtime code from `src/` into `dist/src/`. `npm run typecheck` also covers benchmarks.
+
+Run `npm run bench` after building to exercise the MCP server over stdio. The gate checks that `tools/list` stays under 900 `o200k_base` tokens, preserves diagnostics and exact evidence, and cuts fixture token counts by at least 60%, including follow-up requests and responses.
+
+Run `node scripts/smoke-tarball.mjs` after building to pack and install the npm package in a temporary directory. It checks CLI exit codes, the MCP handshake and package version, WASM symbol indexing, and exact output recovery with `fetch_chunk`. Pass an output directory to retain `verified.tgz` and its SHA-256 checksum. The publish workflow checks that checksum and publishes the smoke-tested tarball.
+
+CI checks the build on Linux and Windows with Node 22.5.0 and current Node 22. Tests, benchmarks, and the tarball smoke test use current Node 22 on both platforms because Node 22.5.0 lacks FTS5 and falls below Vitest's supported range.
 
 ### CLI Proxy Mode
 ```powershell

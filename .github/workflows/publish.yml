@@ -24,6 +24,9 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: npm run bench
-      - run: npm publish --provenance --access public
+      - run: node scripts/smoke-tarball.mjs .release-tarball
+      - run: sha256sum -c verified.tgz.sha256
+        working-directory: .release-tarball
+      - run: npm publish .release-tarball/verified.tgz --provenance --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

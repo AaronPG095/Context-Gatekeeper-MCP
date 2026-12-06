@@ -24,7 +24,12 @@ Prioritized token-efficiency improvements beyond **v0.1.1**.
 
 ### Milestone 3 (`v0.9.0` / `v1.0.0`) — Selective Hooks, Self-Auditing Stats & npm Release
 - [x] **Selective opt-in `PreToolUse` hook:** Auto-route *only* proven summary-sufficient commands (`dotnet`, `vitest`, `tsc`, `pytest`), respecting Slice 1's no-go on blind interception (`context-gatekeeper-mcp hook pre-tool-use`).
-- [x] **CI benchmark check:** Guard against token regressions (`.github/workflows/ci.yml` running `typecheck`, `build`, `test`, and `bench`).
+- [x] **CI benchmark check:** Guard against token regressions over MCP stdio and verify that the npm tarball works after installation on Linux and Windows.
+- [x] **Recursive Improve Phase** ([blueprint](architecture/CGK-Blueprint-Recursive-Improve-Phase-2026-12.md))
+  - [x] PR 1 unified hook routing and compressor selection, and preserved CLI arguments.
+  - [x] PR 2 bounded repository maps and exact symbol reads.
+  - [x] PR 3 recorded net context cost and counted the raw-output baseline once across recovery calls.
+  - [x] PR 4 added the installed-tarball and MCP stdio release gates.
 - [ ] **Public `v1.0.0` npm release:** Publish `context-gatekeeper-mcp` for zero-clone `npx -y context-gatekeeper-mcp` usage (`v1.0.0` release prep & `.github/workflows/publish.yml` merged; awaiting `npm login` / `NPM_TOKEN` publish).
 
 ---
