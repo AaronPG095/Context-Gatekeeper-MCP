@@ -1,7 +1,7 @@
 ---
 title: Plan - Feature: Codex Blueprint Slice 3 Re-Measurement
 ticket: local://CGK:CGK-Plan-Codex-Blueprint-Slice-3-Re-Measurement-2026-12
-status: planned
+status: in-progress
 priority: 
 state: 
 due: 
@@ -12,6 +12,9 @@ dependsOn:
 blueprint: docs/architecture/CGK-Blueprint-Context-Efficiency-Pilot.md
 devTicketKey: CGK:CGK-Plan-Codex-Blueprint-Slice-3-Re-Measurement-2026-12
 agent: Codex
+branch: codex/slice-3-remeasurement
+worktree: Context-Gatekeeper-MCP
+startedAt: 2026-12-06
 ---
 # Codex Blueprint Slice 3 Re-Measurement
 
@@ -38,6 +41,27 @@ None
 - [ ] Measure `v0.9.0` live MCP stdio vs. direct Windows PowerShell on summary-sufficient and exact-evidence commands (AC1)
 - [ ] Run paired Codex CLI trials (summary-sufficient and exact-evidence) and record token/latency/recovery metrics (AC2)
 - [ ] Record findings, updated routing recommendation, and check off Milestone 1 in `docs/ROADMAP.md` (AC3)
+
+## Findings & Recommendation
+
+### Tool responses (`v0.9.0`, `delta: false`)
+
+Measured on Windows PowerShell against `dist/src/cli.js` (`v0.9.0`) over live MCP stdio (`o200k_base` token counts):
+
+| Command | Mode | Exit (both) | Raw tokens | MCP tokens | Reduction | Wall time raw / MCP | Recovery calls |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `npm.cmd test` | Summary-sufficient | 0 | 1,459 | 22 | 98.5% | 20.18 s / 0.53 s | 0 |
+| `node node_modules/typescript/bin/tsc --noEmit --listFiles` | Summary-sufficient | 0 | 9,540 | 42 | 99.6% | 4.13 s / 1.07 s | 0 |
+| `git --no-pager diff aa7a151 ba5cae5 -- package.json package-lock.json` (`query: "5.1.2"`) | Exact-evidence | 0 | 25,526 | 58 | 99.8% | 0.13 s / 1.08 s | 0 (`inline match=true`) |
+| Synthetic 240-line fail (`query: "PILOTDIAGNOSTIC"`) | Exact-evidence | 1 | 2,892 | 213 | 92.6% | 0.11 s / 1.03 s | 0 (`inline match=true`) |
+
+### Codex CLI trials & routing recommendation
+
+- **Paired Codex CLI trials:** Nested Codex CLI execution is blocked by the Windows sandbox/provisioning environment; tool-level live MCP stdio measurements above were captured directly on `v0.9.0`.
+- **Key improvement over Slice 1 (`v0.5.0`):** `run_compact(..., query)` eliminated the extra `fetch_chunk` recovery round-trip on both exact-evidence tasks (`0` recovery calls vs. `1` in Slice 1), while `npm.cmd test` dropped from `361` tokens in Slice 1 to `22` tokens in `v0.9.0`.
+- **Updated Go/No-Go Recommendation:**
+  - **Go** for selective opt-in `PreToolUse` routing of standalone, proven summary-sufficient commands (`dotnet`, `vitest`, `tsc`, `pytest`), and for `run_compact(..., query)` on exact-evidence lookups.
+  - **No-Go** on blind shell interception (chaining, pipes, redirects, or arbitrary shell commands).
 
 ## Risks
 
