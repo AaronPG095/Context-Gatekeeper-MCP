@@ -560,15 +560,21 @@ export function formatStatsReport(summary: AggregateStatsSummary): string {
   return lines.join('\n');
 }
 
+const MAX_INFLATED_DISPLAY = 10;
+
 export function formatStatsSuggestions(suggestions: StatsSuggestions): string {
   const { genericCommands, inflatedArtifacts, topHeavyCalls } = suggestions;
+  const inflatedRows = inflatedArtifacts.slice(0, MAX_INFLATED_DISPLAY).map(
+    (row) => `${row.id} [${basename(row.cwd)}] ${row.command} | ${row.raw_bytes} -> ${row.summary_bytes} bytes`,
+  );
+  if (inflatedArtifacts.length > MAX_INFLATED_DISPLAY) {
+    inflatedRows.push(`... (+${inflatedArtifacts.length - MAX_INFLATED_DISPLAY} more)`);
+  }
   const sections = [
     ['Top Generic Commands (summary bytes)', genericCommands.map(
       (row) => `${row.command} | ${row.summary_bytes} bytes across ${row.calls} artifacts`,
     )],
-    ['Inflated Artifacts', inflatedArtifacts.map(
-      (row) => `${row.id} [${basename(row.cwd)}] ${row.command} | ${row.raw_bytes} -> ${row.summary_bytes} bytes`,
-    )],
+    ['Inflated Artifacts', inflatedRows],
     ['Top Heavy Calls (returned characters)', topHeavyCalls.map(
       (row) => `[${row.repo}] ${row.tool} (${row.target}) | ${row.returnedChars} characters`,
     )],
