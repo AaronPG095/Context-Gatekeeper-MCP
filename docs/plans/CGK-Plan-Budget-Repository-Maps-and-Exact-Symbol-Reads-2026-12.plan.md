@@ -1,7 +1,7 @@
 ---
 title: Plan - Feature: Budget Repository Maps and Exact Symbol Reads
 ticket: local://CGK:CGK-Plan-Budget-Repository-Maps-and-Exact-Symbol-Reads-2026-12
-status: in-progress
+status: shipped
 priority: 
 state: 
 due: 
@@ -20,6 +20,7 @@ reviewVerdict: pass
 reviewSession: 7fba116a-ae04-4a7a-b24c-efe3bc3fee41
 baseBranch: main
 reviewFingerprint: 61f7db528dd9dc6e322a02cd6991e099dcb05fffa1a91b7f194b3f1516d7b96f
+pr: https://github.com/AaronPG095/Context-Gatekeeper-MCP/pull/31
 ---
 # Budget Repository Maps and Exact Symbol Reads
 
