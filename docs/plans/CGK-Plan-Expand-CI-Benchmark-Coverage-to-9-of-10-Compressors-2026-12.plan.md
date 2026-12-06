@@ -1,7 +1,7 @@
 ---
 title: Plan - Feature: Expand CI Benchmark Coverage to 9 of 10 Compressors
 ticket: local://CGK:CGK-Plan-Expand-CI-Benchmark-Coverage-to-9-of-10-Compressors-2026-12
-status: in-progress
+status: shipped
 priority: 
 state: 
 due: 
@@ -19,6 +19,7 @@ reviewVerdict: pass
 reviewSession: a70b1f5e-f6c4-4275-9313-89bd0a5d323b
 baseBranch: main
 reviewFingerprint: e6c5345bad75c85deb9a696be4a1bf5612f3eaa34be4f6fd7e0c9fd77d7d5816
+pr: https://github.com/AaronPG095/Context-Gatekeeper-MCP/pull/35
 ---
 # Expand CI Benchmark Coverage to 9 of 10 Compressors
 
