@@ -33,7 +33,7 @@ Usage:
   context-gatekeeper-mcp [--root <dir>] [--db <path>]         Start MCP stdio server
   context-gatekeeper-mcp run <command...>                     Run command & print compact summary
   context-gatekeeper-mcp fetch <artifact_id> [--query <q>] [--range <a..b>] [--context <n>] [--max-lines <n>]
-  context-gatekeeper-mcp stats [--all] [--days <n>] [--json] [--suggestions] [--prune]  Show/prune local telemetry
+  context-gatekeeper-mcp stats [--all] [--days <n>] [--rule <name>] [--limit <n>] [--json] [--suggestions] [--prune]
   context-gatekeeper-mcp hook pre-tool-use                    Selective PreToolUse stdin/stdout JSON hook
 `);
 }
@@ -53,6 +53,8 @@ async function runStatsCli(
   let prune = false;
   let suggestions = false;
   let days: number | undefined;
+  let rule: string | undefined;
+  let limit: number | undefined;
 
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
@@ -60,7 +62,12 @@ async function runStatsCli(
     else if (arg === '--json') json = true;
     else if (arg === '--prune') prune = true;
     else if (arg === '--suggestions') suggestions = true;
-    else if (arg === '--days' && args[i + 1]) {
+    else if (arg === '--rule' && args[i + 1] && !args[i + 1].startsWith('-')) {
+      rule = args[++i];
+    } else if (arg === '--limit' && /^\d+$/.test(args[i + 1] ?? '')) {
+      const parsed = Number(args[++i]);
+      if (Number.isSafeInteger(parsed)) limit = parsed;
+    } else if (arg === '--days' && args[i + 1]) {
       const parsed = Number(args[++i]);
       if (Number.isFinite(parsed) && parsed > 0) days = parsed;
     }
@@ -78,7 +85,7 @@ async function runStatsCli(
 
   const sinceMs = days ? Date.now() - days * 86_400_000 : undefined;
   const targets = all || (suggestions && !dbPath) ? listCacheDbPaths() : [dbPath ?? getDefaultDbPath(rootDir)];
-  const summary = aggregateStats(targets, { sinceMs, suggestions });
+  const summary = aggregateStats(targets, { sinceMs, suggestions, rule, limit });
 
   if (summary.suggestions) {
     console.log(json ? JSON.stringify(summary.suggestions, null, 2) : formatStatsSuggestions(summary.suggestions));
