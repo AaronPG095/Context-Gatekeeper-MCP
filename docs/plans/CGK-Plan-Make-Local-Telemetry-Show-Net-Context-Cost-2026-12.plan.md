@@ -1,7 +1,7 @@
 ---
 title: Plan - Feature: Make Local Telemetry Show Net Context Cost
 ticket: local://CGK:CGK-Plan-Make-Local-Telemetry-Show-Net-Context-Cost-2026-12
-status: in-progress
+status: shipped
 priority: 
 state: 
 due: 
@@ -20,6 +20,7 @@ reviewVerdict: pass
 reviewSession: 6df89fa6-a7ed-4ece-83f9-95093efce2e0
 baseBranch: main
 reviewFingerprint: fe6b391bcc749475cc2fc8ea0b87ab0e10ed1cf284863ebbd758a95638e5223c
+pr: https://github.com/AaronPG095/Context-Gatekeeper-MCP/pull/32
 ---
 # Make Local Telemetry Show Net Context Cost
 
