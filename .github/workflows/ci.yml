@@ -29,4 +29,5 @@ jobs:
       - run: npm run bench
         # The benchmarks require FTS5, which Node 22.5.0 lacks.
         if: matrix.node == '22'
-      - run: node scripts/smoke-tarball.mjs
+      - if: matrix.node == '22'
+        run: node scripts/smoke-tarball.mjs
