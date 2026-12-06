@@ -1,22 +1,11 @@
 import { readFileSync } from 'node:fs';
+import { selectHookRule } from './compress/registry.js';
 
 const SHELL_TOOL_NAMES = new Set(['bash', 'shell', 'runcommand']);
-const DISALLOWED_SHELL_SYNTAX_RE = /&&|\|\||[;|><`&\r\n]|\$\(/;
-const WRAPPED_COMMAND_RE = /^(?:npx\s+(?:-y\s+)?)?context-gatekeeper-mcp\b/i;
-
-const ALLOWLISTED_PATTERNS: RegExp[] = [
-  /^(?:dotnet|vitest|tsc|pytest)(?:\s|$)/i,
-  /^(?:npx|pnpm\s+exec|npm\s+exec)(?:\s+--no-install|\s+-y)?\s+(?:vitest|tsc)(?:\s|$)/i,
-  /^node(?:\s+--[\w=-]+)*\s+\S*(?:typescript[\\/]+bin[\\/]+tsc|vitest[\\/]+vitest\.mjs)(?:\s|$)/i,
-];
 
 /** Returns true only for standalone, proven summary-sufficient commands. */
 export function shouldRewriteCommand(command: string): boolean {
-  const trimmed = command.trim();
-  if (!trimmed) return false;
-  if (DISALLOWED_SHELL_SYNTAX_RE.test(trimmed)) return false;
-  if (WRAPPED_COMMAND_RE.test(trimmed)) return false;
-  return ALLOWLISTED_PATTERNS.some((pattern) => pattern.test(trimmed));
+  return selectHookRule(command) !== undefined;
 }
 
 /**

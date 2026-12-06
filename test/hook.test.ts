@@ -1,23 +1,29 @@
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { selectRule } from '../src/compress/registry.js';
 import { handlePreToolUseHook, shouldRewriteCommand } from '../src/hook.js';
 
 describe('shouldRewriteCommand', () => {
-  it('rewrites standalone allowlisted commands', () => {
-    expect(shouldRewriteCommand('dotnet test MyApp.sln')).toBe(true);
-    expect(shouldRewriteCommand('vitest run')).toBe(true);
-    expect(shouldRewriteCommand('tsc --noEmit')).toBe(true);
-    expect(shouldRewriteCommand('pytest -q')).toBe(true);
-    expect(shouldRewriteCommand('npx vitest run')).toBe(true);
-    expect(shouldRewriteCommand('pnpm exec tsc --noEmit')).toBe(true);
-    expect(shouldRewriteCommand('npm exec -- tsc --noEmit')).toBe(false);
-    expect(shouldRewriteCommand('node ./node_modules/vitest/vitest.mjs run')).toBe(true);
-    expect(shouldRewriteCommand('node node_modules/typescript/bin/tsc --noEmit')).toBe(true);
+  it.each([
+    ['dotnet test MyApp.sln', 'dotnet'],
+    ['vitest run tsc --test', 'vitest'],
+    ['tsc --noEmit vitest.config.ts', 'tsc'],
+    ['pytest -q test_vitest.py', 'pytest'],
+    ['npx vitest run', 'vitest'],
+    ['pnpm exec tsc --noEmit', 'tsc'],
+    ['node --no-warnings ./node_modules/vitest/vitest.mjs run', 'vitest'],
+    ['node --no-warnings node_modules/typescript/bin/tsc --noEmit', 'tsc'],
+  ])('rewrites %s and selects the %s compressor', (command, rule) => {
+    expect(shouldRewriteCommand(command)).toBe(true);
+    expect(selectRule(command)).toBe(rule);
   });
 
   it('rejects non-allowlisted commands', () => {
     expect(shouldRewriteCommand('git status')).toBe(false);
     expect(shouldRewriteCommand('rg foo src')).toBe(false);
     expect(shouldRewriteCommand('npm test')).toBe(false);
+    expect(shouldRewriteCommand('npm exec -- tsc --noEmit')).toBe(false);
     expect(shouldRewriteCommand('')).toBe(false);
   });
 
@@ -33,6 +39,18 @@ describe('shouldRewriteCommand', () => {
     expect(shouldRewriteCommand('vitest run\ngit status')).toBe(false);
     expect(shouldRewriteCommand('context-gatekeeper-mcp run vitest run')).toBe(false);
     expect(shouldRewriteCommand('npx -y context-gatekeeper-mcp run tsc --noEmit')).toBe(false);
+  });
+
+  it.each([
+    'dotnet --info',
+    'echo vitest run',
+    'context-gatekeeper-mcp run vitest run',
+    'npx -y context-gatekeeper-mcp run tsc --noEmit',
+    'vitest run && pytest -q',
+    'pytest | head -n 20',
+  ])('leaves %s unrewritten and selects the generic compressor', (command) => {
+    expect(shouldRewriteCommand(command)).toBe(false);
+    expect(selectRule(command)).toBe('generic');
   });
 });
 
@@ -70,5 +88,34 @@ describe('handlePreToolUseHook', () => {
       ),
     ).toBeNull();
     expect(handlePreToolUseHook('{invalid-json')).toBeNull();
+  });
+});
+
+describe('CLI run', () => {
+  const cliPath = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
+
+  it.each([
+    {
+      name: 'preserves individual argument values',
+      args: [
+        process.execPath, '-p', 'JSON.stringify(process.argv.slice(1))', '--',
+        ' two words ', '--label="quoted words"', "it's literal", '', 'C:\\two words\\', '$HOME | %PATH%',
+      ],
+      expected: JSON.stringify([
+        ' two words ', '--label="quoted words"', "it's literal", '', 'C:\\two words\\', '$HOME | %PATH%',
+      ]),
+    },
+    {
+      name: 'executes a single string as shell text',
+      args: ['node -p "process.argv[1]" "one argument"'],
+      expected: 'one argument',
+    },
+  ])('$name', ({ args, expected }) => {
+    const output = execFileSync(
+      process.execPath,
+      ['--no-warnings', '--import', 'tsx', cliPath, '--db', ':memory:', 'run', ...args],
+      { encoding: 'utf8' },
+    ).replace(/\r\n/g, '\n');
+    expect(output.split('\n')[1]).toBe(expected);
   });
 });

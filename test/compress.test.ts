@@ -1,16 +1,65 @@
-import { describe, expect, it } from 'vitest';
+import { encode } from 'gpt-tokenizer/encoding/o200k_base';
+import { describe, expect, it, vi } from 'vitest';
 import {
   createDotnetBuildFixture,
   createGitDiffFixture,
   createVitestFixture,
 } from '../benchmarks/fixtures.js';
 import { compressOutput, selectRule } from '../src/compress/registry.js';
-import { stripAnsi } from '../src/compress/runner.js';
+import * as runner from '../src/compress/runner.js';
+import { ArtifactStore } from '../src/store/artifacts.js';
+import { openDatabase } from '../src/store/db.js';
+import { fetchChunk } from '../src/tools/fetch-chunk.js';
+import { runCompact } from '../src/tools/run-compact.js';
 
 describe('stripAnsi', () => {
   it('strips ANSI CSI/SGR codes and resolves carriage-return progress', () => {
     const raw = '\u001b[31mError\u001b[0m\r\n10%\r50%\r100% Done';
-    expect(stripAnsi(raw)).toBe('Error\n100% Done');
+    expect(runner.stripAnsi(raw)).toBe('Error\n100% Done');
+  });
+});
+
+describe('noisy failure and rerun recovery', () => {
+  it.each([
+    { makeFixture: createDotnetBuildFixture, rule: 'dotnet', before: 'CS1002', after: 'CS1003' },
+    { makeFixture: createVitestFixture, rule: 'vitest', before: 'expired JWT', after: 'revoked JWT' },
+  ])('compacts $rule and keeps raw evidence accessible for both runs', async ({ makeFixture, rule, before, after }) => {
+    const fixture = makeFixture();
+    const omitted = fixture.lines[10].text;
+    const rerunLines = fixture.lines.map((line) => ({ ...line, text: line.text.replace(before, after) }));
+    const db = openDatabase(':memory:');
+    const store = new ArtifactStore(db);
+    const execution = vi.spyOn(runner, 'runCommand');
+    try {
+      const results = [];
+      for (const lines of [fixture.lines, rerunLines]) {
+        execution.mockResolvedValueOnce({
+          command: fixture.command, cwd: process.cwd(), exitCode: fixture.exitCode, durationMs: 1, lines,
+        });
+        const result = await runCompact(store, { command: fixture.command });
+        expect(result).toMatchObject({ rule, exit_code: fixture.exitCode });
+        const baseline = lines.map((line) => line.text).join('\n');
+        expect(encode(result.summary).length).toBeLessThanOrEqual(encode(baseline).length * 0.75);
+        expect(result.summary).not.toContain(omitted);
+        results.push(result);
+      }
+
+      const [failure, rerun] = results;
+      for (const diagnostic of fixture.requiredSubstrings) {
+        expect(failure.summary).toContain(diagnostic);
+      }
+      expect(rerun).toMatchObject({ is_delta: true, prev_artifact_id: failure.artifact_id });
+      expect(rerun.summary).toContain('New (');
+      expect(rerun.summary).toContain(after);
+      for (const result of results) {
+        const chunk = fetchChunk(store, { artifact_id: result.artifact_id, line_range: '11..11' });
+        expect(chunk.content).toBe(` L11: ${omitted}`);
+      }
+      expect(execution).toHaveBeenCalledTimes(2);
+    } finally {
+      execution.mockRestore();
+      db.close();
+    }
   });
 });
 

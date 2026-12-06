@@ -1,7 +1,7 @@
 ---
 title: Plan - Feature: Unify Hook Routing CLI Argument Preservation and Compressor Policy
 ticket: local://CGK:CGK-Plan-Unify-Hook-Routing-CLI-Argument-Preservation-and-Compressor-Policy-2026-12
-status: planned
+status: in-progress
 priority: 
 state: 
 due: 
@@ -12,6 +12,9 @@ dependsOn:
 blueprint: docs/architecture/CGK-Blueprint-Recursive-Improve-Phase-2026-12.md
 devTicketKey: CGK:CGK-Plan-Unify-Hook-Routing-CLI-Argument-Preservation-and-Compressor-Policy-2026-12
 agent: Codex
+branch: feat/pr1-unify-hook-cli-policy
+worktree: Context-Gatekeeper-MCP
+startedAt: 2026-12-06
 ---
 # Unify Hook Routing CLI Argument Preservation and Compressor Policy
 
@@ -29,15 +32,15 @@ None
 
 ## Acceptance criteria
 
-- [ ] AC1: `src/hook.ts` and `src/compress/registry.ts` share a unified command-classification policy (no disagreement on standalone `dotnet`, `vitest`, `tsc`, `pytest` or wrapper/chain rejection).
-- [ ] AC2: `src/cli.ts` preserves exact CLI arguments (including quoted/spaced args) when executing `run`.
-- [ ] AC3: Shared noisy failure and rerun fixtures return >=25% fewer tokens than baseline, retain required diagnostics inline, and recover omitted evidence via `fetch_chunk` without rerunning.
+- [x] AC1: `src/hook.ts` and `src/compress/registry.ts` share a unified command-classification policy (no disagreement on standalone `dotnet`, `vitest`, `tsc`, `pytest` or wrapper/chain rejection). verified(test): Typecheck passed and all 43 targeted tests passed, including shared routing, argv round trips, token reduction, diagnostics, and artifact recovery.
+- [x] AC2: `src/cli.ts` preserves exact CLI arguments (including quoted/spaced args) when executing `run`. verified(test): Typecheck passed and all 43 targeted tests passed, including shared routing, argv round trips, token reduction, diagnostics, and artifact recovery.
+- [x] AC3: Shared noisy failure and rerun fixtures return >=25% fewer tokens than baseline, retain required diagnostics inline, and recover omitted evidence via `fetch_chunk` without rerunning. verified(test): Typecheck passed and all 43 targeted tests passed, including shared routing, argv round trips, token reduction, diagnostics, and artifact recovery.
 
 ## Steps
 
-- [ ] Unify command-classification policy between `src/hook.ts` and `src/compress/registry.ts` (AC1)
-- [ ] Preserve exact CLI arguments in `src/cli.ts` `run` subcommand (AC2)
-- [ ] Add unit & integration tests in `test/hook.test.ts` and `test/compress.test.ts` verifying >=25% token reduction, diagnostic retention, and recovery (AC3)
+- [x] Unify command-classification policy between `src/hook.ts` and `src/compress/registry.ts` (AC1) verified(test): Typecheck passed and all 43 targeted tests passed, including shared routing, argv round trips, token reduction, diagnostics, and artifact recovery.
+- [x] Preserve exact CLI arguments in `src/cli.ts` `run` subcommand (AC2) verified(test): Typecheck passed and all 43 targeted tests passed, including shared routing, argv round trips, token reduction, diagnostics, and artifact recovery.
+- [x] Add unit & integration tests in `test/hook.test.ts` and `test/compress.test.ts` verifying >=25% token reduction, diagnostic retention, and recovery (AC3) verified(test): Typecheck passed and all 43 targeted tests passed, including shared routing, argv round trips, token reduction, diagnostics, and artifact recovery.
 
 ## Risks
 

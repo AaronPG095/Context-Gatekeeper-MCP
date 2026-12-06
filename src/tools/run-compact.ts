@@ -5,6 +5,7 @@ import { fetchChunk } from './fetch-chunk.js';
 
 export interface RunCompactInput {
   command: string;
+  argv?: readonly string[];
   cwd?: string;
   timeoutMs?: number;
   delta?: boolean;
@@ -104,6 +105,7 @@ export async function runCompact(
   input: RunCompactInput,
 ): Promise<RunCompactResult> {
   const result = await runCommand(input.command, {
+    argv: input.argv,
     cwd: input.cwd,
     timeoutMs: input.timeoutMs,
   });
