@@ -2,8 +2,12 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterEach, describe, expect, it } from 'vitest';
+import { runBudgetedNavBenchmark } from '../benchmarks/nav-bench.js';
 import { indexWorkspace } from '../src/ast/indexer.js';
+import { createGatekeeperServer } from '../src/server.js';
 import { openDatabase } from '../src/store/db.js';
 import { SymbolStore } from '../src/store/symbols.js';
 import { findReferences } from '../src/tools/find-references.js';
@@ -21,6 +25,147 @@ describe('Navigation tools (repoMap, symbolOutline, readSymbol, findReferences)'
       rmSync(tempDirs.pop()!, { recursive: true, force: true });
     }
   });
+
+  it('scopes FTS and LIKE before ranking and limiting, with literal path boundaries', () => {
+    const db = openDatabase(':memory:');
+    dbs.push(db);
+    const store = new SymbolStore(db);
+    for (const relPath of [
+      'a/outside.ts', 'b/outside.ts', 'zXY/sub.ts', 'z_%2/sub.ts', 'z_%/sub.ts',
+    ]) {
+      store.upsertFileIndex({
+        relPath, lang: 'typescript', sha256: 'test', mtimeMs: 0, lineCount: 1, refs: [],
+        symbols: [{
+          name: 'pick', qualifiedName: 'pick', kind: 'function', isExported: true,
+          signature: 'export function pick()', docstring: 'scope distinct needle',
+          startLine: 1, endLine: 1,
+        }],
+      });
+    }
+
+    // Both FTS terms occur, but the contiguous LIKE phrase does not.
+    expect(store.searchSymbols('scope needle', 2).map((hit) => hit.rel_path))
+      .toEqual(['a/outside.ts', 'b/outside.ts']);
+    expect(repoMap(store, { query: 'scope needle', limit: 1, path: './z_%\\' }).content)
+      .toMatch(/^z_%\/sub\.ts:L1/);
+
+    db.exec('DROP TABLE symbols_fts');
+    expect(store.searchSymbols('distinct needle', 2).map((hit) => hit.rel_path))
+      .toEqual(['a/outside.ts', 'b/outside.ts']);
+    expect(repoMap(store, { query: 'distinct needle', limit: 1, path: 'z_%' }).content)
+      .toMatch(/^z_%\/sub\.ts:L1/);
+    expect(repoMap(store, { query: 'distinct needle', limit: 1, path: 'z_%/sub.ts' }).files_count)
+      .toBe(1);
+    expect(repoMap(store, { query: 'distinct needle', limit: 1, path: 'Z_%' }).files_count)
+      .toBe(0);
+  });
+
+  it('caps structural and search maps and includes omitted rows in the counts', () => {
+    const db = openDatabase(':memory:');
+    dbs.push(db);
+    const store = new SymbolStore(db);
+    for (let i = 0; i < 50; i += 1) {
+      const name = `longName${i}_${'x'.repeat(450)}`;
+      store.upsertFileIndex({
+        relPath: `src/file${i}.ts`, lang: 'typescript', sha256: 'test', mtimeMs: 0,
+        lineCount: 1, refs: [],
+        symbols: [{
+          name, qualifiedName: name, kind: 'function', signature: `export function ${name}()`,
+          isExported: true, startLine: 1, endLine: 1,
+        }],
+      });
+    }
+    for (const query of [undefined, 'function']) {
+      const input = { limit: 50, query };
+      const map = repoMap(store, input);
+      expect(map.content.length).toBeLessThanOrEqual(12_000);
+      expect(map.content.split('\n')).toHaveLength(map.files_count + 1);
+      expect(map.content).toContain(`+${map.omitted_count} more ${query ? 'hits' : 'files'}`);
+      expect(map.omitted_count).toBeGreaterThan(0);
+      expect(map.files_count + map.omitted_count).toBe(50);
+      expect(repoMap(store, input)).toEqual(map);
+    }
+  });
+
+  it('continues exact source lines through the MCP server and rejects a same-size edit', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cgk-read-pages-'));
+    tempDirs.push(dir);
+    const file = 'source.ts';
+    const lines = [
+      'export function first() {',
+      ...Array.from({ length: 265 }, (_, i) => `  const record${i} = "${'x'.repeat(90)}";`),
+      '}',
+      'export function second() { return 7; }',
+    ];
+    writeFileSync(join(dir, file), lines.join('\r\n'));
+    const instance = createGatekeeperServer({ rootDir: dir, dbPath: ':memory:' });
+    const client = new Client({ name: 'nav-test', version: '1.0.0' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await instance.server.connect(serverTransport);
+    await client.connect(clientTransport);
+    try {
+      const input = { file, symbols: ['first', 'second'], include_deps: true };
+      const call = (cursor?: string) =>
+        client.callTool({ name: 'read_symbol', arguments: { ...input, cursor } });
+      const allLines: string[] = [];
+      let cursor: string | undefined;
+      let firstCursor: string | undefined;
+      let pages = 0;
+      do {
+        const result = await call(cursor);
+        expect(result.isError).toBeFalsy();
+        const text = (result.content as Array<{ text: string }>)[0].text;
+        expect(text.length).toBeLessThanOrEqual(12_000);
+        allLines.push(...(text.match(/^L\d+: .*$/gm) ?? []));
+        cursor = text.match(/cursor="([^"]+)"\)$/)?.[1];
+        firstCursor ??= cursor;
+        pages += 1;
+      } while (cursor && pages < 10);
+      expect(pages).toBeGreaterThan(1);
+      expect(cursor).toBeUndefined();
+      expect(allLines).toEqual(lines.map((line, i) => `L${i + 1}: ${line}`));
+
+      expect((await call('broken')).isError).toBe(true);
+      writeFileSync(join(dir, file), lines.join('\r\n').replace('return 7', 'return 8'));
+      const stale = await call(firstCursor);
+      expect(stale.isError).toBe(true);
+      expect((stale.content as Array<{ text: string }>)[0].text)
+        .toContain('Stale read_symbol cursor');
+    } finally {
+      await client.close();
+      await instance.server.close();
+      instance.close();
+    }
+  });
+
+  it('preserves oversized source lines across pages without cutting surrogate pairs', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cgk-read-long-line-'));
+    tempDirs.push(dir);
+    const db = openDatabase(':memory:');
+    dbs.push(db);
+    const store = new SymbolStore(db);
+    const file = 'long.ts';
+    const line = `export function long() { return "${'\u{1F642}'.repeat(12_000)}"; }`;
+    writeFileSync(join(dir, file), line);
+    await indexWorkspace(store, dir);
+    let cursor: string | undefined;
+    const parts: string[] = [];
+    do {
+      const page = readSymbol(store, { rootDir: dir, file, symbol: 'long', cursor });
+      expect(page.content.length).toBeLessThanOrEqual(12_000);
+      expect(page.content).not.toMatch(/[\uD800-\uDBFF]$/);
+      parts.push(page.content);
+      cursor = page.continuation;
+    } while (cursor && parts.length < 10);
+    expect(cursor).toBeUndefined();
+    expect(parts.join('')).toBe(`L1: ${line}`);
+  });
+
+  it('reduces budgeted navigation tokens by at least 30% with all evidence recovered', async () => {
+    const result = await runBudgetedNavBenchmark();
+    expect(result.reductionPct).toBeGreaterThanOrEqual(30);
+    expect(result.passed).toBe(true);
+  }, 15_000);
 
   it('limits outlines in source order and filters names and signatures before limiting', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'cgk-outline-'));

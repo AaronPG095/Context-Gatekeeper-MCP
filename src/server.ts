@@ -295,16 +295,17 @@ export function createGatekeeperServer(
   server.registerTool(
     'read_symbol',
     {
-      description: 'Read exact body of one or more symbols (Name or Parent.Name).',
+      description: 'Read exact body of one or more symbols (Name or Parent.Name). Repeat the same arguments with the returned cursor to continue.',
       inputSchema: {
         file: z.string(),
         symbol: z.string().optional(),
         symbols: z.array(z.string()).min(1).optional(),
         include_deps: z.boolean().optional(),
+        cursor: z.string().optional(),
         root: z.string().optional(),
       },
     },
-    async ({ file, symbol, symbols, include_deps, root }) => {
+    async ({ file, symbol, symbols, include_deps, cursor, root }) => {
       const started = Date.now();
       const targets = symbols?.length ? symbols : symbol ? [symbol] : [];
       if (targets.length === 0) {
@@ -317,8 +318,9 @@ export function createGatekeeperServer(
         file,
         symbols: targets,
         includeDeps: include_deps,
+        cursor,
       });
-      const text = `${res.file}:\n${res.content}`;
+      const { text } = res;
       safeRecord(ws.telemetryStore, {
         tool: 'read_symbol',
         target: `${res.file}:${targets.join(',')}`,

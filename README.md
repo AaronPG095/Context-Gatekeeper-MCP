@@ -15,8 +15,10 @@ A local-first **MCP server + CLI proxy** for coding agents (**Claude Code**, **O
 | `fetch_chunk` | Retrieve exact matching lines/stack traces from `artifact_id` via FTS5 search or line range (defaults to 120 lines and 8,000 characters for ranges) | `artifact_id`, `query?`, `line_range?`, `context_lines?`, `max_lines?` |
 | `repo_map` | Compact structural overview of indexed files & exported symbols (ranked by inbound refs) or FTS5 symbol search via `query` | `path?`, `depth?`, `limit?`, `query?`, `root?` |
 | `symbol_outline` | Symbols, signatures, and line ranges in source order. Defaults to 80 symbols and supports case-insensitive substring filtering. | `file`, `root?`, `limit?`, `query?` |
-| `read_symbol` | Exact source body of one or more symbols (`symbol` or `symbols[]`), optionally with 1-hop callee signatures (`include_deps`) | `file`, `symbol?`, `symbols?`, `include_deps?`, `root?` |
+| `read_symbol` | Exact source body of one or more symbols (`symbol` or `symbols[]`), optionally with 1-hop callee signatures (`include_deps`) | `file`, `symbol?`, `symbols?`, `include_deps?`, `cursor?`, `root?` |
 | `find_references` | Indexed call sites & type references across TS/JS, C#, and Python | `symbol`, `limit?`, `root?` |
+
+`repo_map` and `read_symbol` return up to 12,000 characters, including omission and continuation notices. For a continued symbol read, repeat the same arguments with the returned `cursor`. If the source changes, start again with a fresh read. A source line larger than one page continues as exact text on the next page.
 
 ---
 

@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { normalizeRelPath, type SymbolStore } from '../store/symbols.js';
+import { budgetRows, RESPONSE_CHAR_BUDGET } from './response-budget.js';
 
 export interface RepoMapInput {
   path?: string;
@@ -40,32 +41,31 @@ export function repoMap(
   input: RepoMapInput = {},
 ): RepoMapResult {
   const limit = input.limit ?? 50;
+  const prefix = input.path ? normalizeRelPath(input.path) : '';
 
   if (input.query && input.query.trim().length > 0) {
-    const prefix = input.path ? normalizeRelPath(input.path) : '';
-    const hits = store.searchSymbols(input.query, limit).filter((h) => {
-      if (!prefix) return true;
-      return h.rel_path === prefix || h.rel_path.startsWith(`${prefix}/`);
-    });
+    const hits = store.searchSymbols(input.query, limit, prefix);
     if (hits.length === 0) {
+      const message = `(no symbols matched "${input.query.trim()}")`;
       return {
         files_count: 0,
         omitted_count: 0,
-        content: `(no symbols matched "${input.query.trim()}")`,
+        content: message.length <= RESPONSE_CHAR_BUDGET ? message : '(no symbols matched)',
       };
     }
-    const uniqueFiles = new Set(hits.map((h) => h.rel_path)).size;
     const lines = hits.map(
       (h) => `${h.rel_path}:L${h.start_line} [${h.kind}] ${h.qualified_name} — ${h.signature}`,
     );
+    const { content, included } = budgetRows(
+      lines, 0, (count) => `... (+${count} more hits; narrow query or path)`,
+    );
     return {
-      files_count: uniqueFiles,
-      omitted_count: 0,
-      content: lines.join('\n'),
+      files_count: new Set(hits.slice(0, included).map((h) => h.rel_path)).size,
+      omitted_count: hits.length - included,
+      content,
     };
   }
 
-  const prefix = input.path ? normalizeRelPath(input.path) : '';
   const maxDepth = input.depth;
   const maxSyms = input.maxSymbolsPerFile ?? 8;
 
@@ -115,13 +115,19 @@ export function repoMap(
     return `${entry.rel_path} (${entry.line_count}L)${symText}`;
   });
 
-  if (omittedCount > 0) {
-    lines.push(`... (+${omittedCount} more files; pass path or higher limit)`);
-  }
-
+  const { content, included } = budgetRows(
+    lines,
+    omittedCount,
+    (count) => includedNotice(count, omittedCount),
+  );
   return {
-    files_count: selected.length,
-    omitted_count: omittedCount,
-    content: lines.join('\n'),
+    files_count: included,
+    omitted_count: filtered.length - included,
+    content,
   };
+}
+
+function includedNotice(count: number, limitOmissions: number): string {
+  const hint = count > limitOmissions ? 'narrow path or depth' : 'pass path or higher limit';
+  return `... (+${count} more files; ${hint})`;
 }
