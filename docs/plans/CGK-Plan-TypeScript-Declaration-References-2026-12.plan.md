@@ -1,7 +1,7 @@
 ---
 title: Plan - Feature: TypeScript Declaration References
 ticket: local://CGK:CGK-Plan-TypeScript-Declaration-References-2026-12
-status: in-progress
+status: shipped
 priority: 
 state: 
 due: 
@@ -20,6 +20,7 @@ reviewVerdict: pass
 reviewSession: 9e7f19a4-e05a-41ea-af09-31f1ed322178
 baseBranch: main
 reviewFingerprint: 7026cc5349f1474d38d0d10b516d8ac0538559974826d39ae8cdc5a3072a2086
+pr: https://github.com/AaronPG095/Context-Gatekeeper-MCP/pull/39
 ---
 # TypeScript Declaration References
 
