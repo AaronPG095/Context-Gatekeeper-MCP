@@ -1,6 +1,6 @@
 ---
 title: Plan - Feature: Event-Driven File Watching & Shared Local Daemon (v1.2)
-status: in-progress
+status: shipped
 agent: Codex
 targetVersion: "1.2"
 ticket: local://CGK:CGK-Plan-File-Watching-IPC-Daemon-2026-12
@@ -13,6 +13,7 @@ reviewVerdict: pass
 reviewSession: codex-v1.2-reviewer
 baseBranch: main
 reviewFingerprint: 3c7f734eeb530b28d364a9c2271ecc9a895e228668503cea8eecee2fc99cbf46
+pr: https://github.com/AaronPG095/ContextPlane/pull/45
 ---
 
 ## Summary
