@@ -1,7 +1,7 @@
 import type Parser from 'web-tree-sitter';
 import type { SymbolInput, SymbolRefInput } from '../store/symbols.js';
 import type { SupportedLang } from './parser.js';
-import { defaultExportKind, extractTypeScriptBindings, isTypeScript, type TypeScriptExports } from './typescript-bindings.js';
+import { defaultExportKind, extractModuleImports, extractTypeScriptBindings, isTypeScript, type TypeScriptExports } from './typescript-bindings.js';
 
 export interface ExtractedFileAst {
   symbols: SymbolInput[];
@@ -106,7 +106,9 @@ export function extractFileAst(
       symbols,
       refs,
       lineCount: lines.length,
-      tsExports: isTypeScript(lang) ? extractTypeScriptBindings(tree.rootNode, lines, refs) : undefined,
+      tsExports: isTypeScript(lang) ? extractTypeScriptBindings(tree.rootNode, lines, refs)
+        : lang === 'javascript' ? { named: [], stars: [], imports: extractModuleImports(tree.rootNode) }
+          : undefined,
     };
   } finally {
     tree.delete();

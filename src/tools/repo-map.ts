@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process';
+import { personalizedPageRank } from '../ast/pagerank.js';
+import { createRelativeModuleResolver, isTypeScript } from '../ast/typescript-bindings.js';
 import { normalizeRelPath, type SymbolStore } from '../store/symbols.js';
 import { budgetRows, RESPONSE_CHAR_BUDGET } from './response-budget.js';
 
@@ -7,22 +9,84 @@ export interface RepoMapInput {
   depth?: number;
   limit?: number;
   query?: string;
+  focus_files?: string[];
   maxSymbolsPerFile?: number;
   rootDir?: string;
 }
 
-function getRecentlyChangedFiles(rootDir: string | undefined): Set<string> {
-  if (!rootDir) return new Set();
+function gitPaths(rootDir: string, args: string[]): string[] {
   try {
     const output = execFileSync(
-      'git',
-      ['log', '-n', '20', '--name-only', '--format=', '-z', '--relative'],
+      'git', args,
       { cwd: rootDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 },
     );
-    return new Set(output.split('\0').filter(Boolean));
+    return output.split('\0').filter(Boolean);
   } catch {
-    return new Set();
+    return [];
   }
+}
+
+function getSeeds(input: RepoMapInput, files: ReadonlyMap<string, number>): Set<number> {
+  const indexed = (paths: string[]) => new Set(paths.flatMap((path) => {
+    const index = files.get(normalizeRelPath(path));
+    return index === undefined ? [] : [index];
+  }));
+  if (input.focus_files !== undefined) return indexed(input.focus_files);
+  if (!input.rootDir) return new Set();
+
+  const changed = indexed([
+    ...gitPaths(input.rootDir, ['ls-files', '--modified', '--others', '--exclude-standard', '-z']),
+    ...gitPaths(input.rootDir, ['diff', '--cached', '--name-only', '--no-renames', '--relative', '-z']),
+  ]);
+  if (changed.size > 0) return changed;
+  return indexed(gitPaths(input.rootDir, ['log', '-n', '20', '--name-only', '--format=', '-z', '--relative']));
+}
+
+function rankRepoMap(graph: ReturnType<SymbolStore['getRepoMapGraph']>, input: RepoMapInput) {
+  const { files, symbols, references } = graph;
+  const fileById = new Map(files.map((file, index) => [file.id, index]));
+  const fileByPath = new Map(files.map((file, index) => [file.rel_path, index]));
+  const symbolById = new Map(symbols.map((symbol, index) => [symbol.id, files.length + index]));
+  const edges = Array.from({ length: files.length + symbols.length }, () => new Set<number>());
+  const typedPaths = new Set(files.filter((file) => isTypeScript(file.lang)).map((file) => file.rel_path));
+  const resolveModule = createRelativeModuleResolver(typedPaths, new Set(fileByPath.keys()));
+
+  for (const [index, file] of files.entries()) {
+    if (!file.imports) continue;
+    for (const source of JSON.parse(file.imports) as string[]) {
+      const paths = resolveModule(file.rel_path, source, file.lang === 'javascript');
+      if (paths.length !== 1) continue;
+      const target = fileByPath.get(paths[0])!;
+      if (index !== target) edges[index].add(target);
+    }
+  }
+  for (const { file_id, symbol_id } of references) {
+    edges[fileById.get(file_id)!].add(symbolById.get(symbol_id)!);
+  }
+  // A referenced declaration passes its rank on to the file that contains it.
+  for (const [index, symbol] of symbols.entries()) {
+    edges[files.length + index].add(fileById.get(symbol.file_id)!);
+  }
+
+  const focused = getSeeds(input, fileByPath);
+  const seeds = focused.size > 0 ? focused : new Set(fileById.values());
+  const scores = personalizedPageRank(
+    edges.map((neighbors) => [...neighbors].sort((a, b) => a - b)),
+    seeds,
+  );
+  const byRank = (a: number, b: number) => scores[b] - scores[a] || a - b;
+  const byFile = files.map(() => [] as number[]);
+  for (const [index, symbol] of symbols.entries()) {
+    if (symbol.parent_id === null) byFile[fileById.get(symbol.file_id)!].push(files.length + index);
+  }
+  return [...fileById.values()].sort(byRank).map((index) => {
+    const top = byFile[index];
+    const exported = top.filter((node) => symbols[node - files.length].is_exported === 1);
+    return {
+      ...files[index],
+      symbols: (exported.length ? exported : top).sort(byRank).map((node) => symbols[node - files.length]),
+    };
+  });
 }
 
 export interface RepoMapResult {
@@ -69,7 +133,9 @@ export function repoMap(
   const maxDepth = input.depth;
   const maxSyms = input.maxSymbolsPerFile ?? 8;
 
-  const filtered = store.getRepoMapEntries(prefix || undefined).filter((entry) => {
+  const graph = store.getRepoMapGraph();
+  const filtered = rankRepoMap(graph, input).filter((entry) => {
+    if (prefix && entry.rel_path !== prefix && !entry.rel_path.startsWith(`${prefix}/`)) return false;
     if (maxDepth === undefined) return true;
     const relToPrefix = prefix
       ? entry.rel_path === prefix
@@ -85,25 +151,8 @@ export function repoMap(
     return { files_count: 0, omitted_count: 0, content: '(no indexed files match)' };
   }
 
-  let selected = filtered;
-  let omittedCount = 0;
-  if (filtered.length > limit) {
-    const recent = getRecentlyChangedFiles(input.rootDir);
-    // Recent changes count like two inbound references. Keep the existing
-    // ordering as the tie-breaker, including when git history is unavailable.
-    const score = (entry: (typeof filtered)[number]) =>
-      entry.inbound_refs + (recent.has(entry.rel_path) ? 2 : 0);
-    selected = [...filtered]
-      .sort(
-        (a, b) =>
-          score(b) - score(a) ||
-          b.inbound_refs - a.inbound_refs ||
-          b.line_count - a.line_count ||
-          a.rel_path.localeCompare(b.rel_path),
-      )
-      .slice(0, limit);
-    omittedCount = filtered.length - selected.length;
-  }
+  const selected = filtered.slice(0, limit);
+  const omittedCount = filtered.length - selected.length;
 
   const lines = selected.map((entry) => {
     const syms = entry.symbols

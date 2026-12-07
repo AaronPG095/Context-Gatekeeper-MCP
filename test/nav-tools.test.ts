@@ -197,7 +197,7 @@ describe('Navigation tools (repoMap, symbolOutline, readSymbol, findReferences)'
     expect(symbolOutline(store, { file, limit: 85 }).content).toContain('L85-L85');
   });
 
-  it('boosts recently changed files only when truncating and searches leading docs', async () => {
+  it('uses staged and untracked files before recent Git history and searches leading docs', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'cgk-ranking-'));
     tempDirs.push(dir);
     const db = openDatabase(':memory:');
@@ -219,13 +219,16 @@ describe('Navigation tools (repoMap, symbolOutline, readSymbol, findReferences)'
     expect(repoMap(store, input).content).toMatch(/^a-stable\.ts/);
     const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'pipe' });
     git('init', '--quiet');
+    writeFileSync(join(dir, '.git', 'info', 'exclude'), 'workspace/a-stable.ts\nworkspace/call.ts\n');
     git('add', '--', 'workspace/z-récént.ts');
     git('-c', 'user.name=CGK Test', '-c', 'user.email=cgk@example.com', '-c', 'commit.gpgsign=false',
       '-c', 'core.hooksPath=.git/no-hooks', 'commit', '--quiet', '-m', 'Recent change');
 
     expect(repoMap(store, input)).toMatchObject({ files_count: 1, omitted_count: 2 });
     expect(repoMap(store, input).content).toMatch(/^z-récént\.ts/);
-    expect(repoMap(store, { rootDir: workspace, limit: 3 }).content).toMatch(/^a-stable\.ts/);
+    expect(repoMap(store, { rootDir: workspace, limit: 3 }).content).toMatch(/^z-récént\.ts/);
+    expect(repoMap(store, { ...input, focus_files: [] }).content).toMatch(/^a-stable\.ts/);
+    expect(repoMap(store, { ...input, focus_files: ['missing.ts'] }).content).toMatch(/^a-stable\.ts/);
     expect(repoMap(store, { ...input, query: 'hydrological' }).content).toContain('z-récént.ts:L2');
     const mixedHits = repoMap(store, { ...input, limit: 10, query: 'hydrology' });
     expect(mixedHits.content).toContain('[function] climate');
@@ -234,7 +237,49 @@ describe('Navigation tools (repoMap, symbolOutline, readSymbol, findReferences)'
 
     writeFileSync(join(workspace, 'extra.ts'), 'stable();\nstable();\n');
     await indexWorkspace(store, workspace);
-    expect(repoMap(store, input).content).toMatch(/^a-stable\.ts/);
+    expect(repoMap(store, input).content).toMatch(/^extra\.ts/);
+    git('add', '--', 'workspace/extra.ts');
+    expect(repoMap(store, input).content).toMatch(/^extra\.ts/);
+    expect(repoMap(store, { ...input, focus_files: ['./a-stable.ts'] }).content).toMatch(/^a-stable\.ts/);
+    writeFileSync(join(workspace, 'z-récént.ts'), 'export function recent() {}\n');
+    await indexWorkspace(store, workspace);
+    expect(repoMap(store, { ...input, limit: 2 }).content.split('\n').slice(0, 2))
+      .toEqual([expect.stringMatching(/^extra\.ts/), expect.stringMatching(/^z-récént\.ts/)]);
+  });
+
+  it('ranks transitive imports and resolved symbols from focus files outside the output scope', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'cgk-pagerank-'));
+    tempDirs.push(root);
+    const db = openDatabase(':memory:');
+    dbs.push(db);
+    const store = new SymbolStore(db);
+    mkdirSync(join(root, 'lib'));
+    writeFileSync(join(root, 'lib', 'a-other.ts'), 'export function run() {}\n');
+    writeFileSync(join(root, 'lib', 'z-target.ts'), 'export function other() {}\nexport function run() {}\n');
+    writeFileSync(join(root, 'b-bridge.ts'), 'import { run as work } from "./lib/z-target.js";\nwork();\n');
+    writeFileSync(join(root, 'side-effects.js'), 'import "./b-bridge.js";\n');
+    writeFileSync(join(root, 'side-effects.d.ts'), 'export {};\n');
+    writeFileSync(join(root, 'z-entry.js'), 'import "./side-effects.js";\n');
+    await indexWorkspace(store, root);
+
+    const input = { path: 'lib', limit: 1, maxSymbolsPerFile: 1, focus_files: ['.\\z-entry.js'] };
+    const ranked = repoMap(store, input);
+    expect(ranked).toMatchObject({ files_count: 1, omitted_count: 1 });
+    expect(ranked.content).toMatch(/^lib\/z-target\.ts \(3L\): function run, \+1 more/);
+    expect(repoMap(store, { ...input, focus_files: ['lib/a-other.ts'] }).content).toMatch(/^lib\/a-other\.ts/);
+    expect(repoMap(store, { ...input, focus_files: ['missing.ts', 'z-entry.js', './z-entry.js'] })).toEqual(ranked);
+
+    const rebuilt = openDatabase(':memory:');
+    dbs.push(rebuilt);
+    const reordered = new SymbolStore(rebuilt);
+    for (const relPath of store.listFilePaths().reverse()) {
+      reordered.upsertFileIndex({
+        relPath, lang: 'typescript', sha256: 'placeholder', mtimeMs: 0, lineCount: 0, symbols: [], refs: [],
+      });
+    }
+    await indexWorkspace(reordered, root);
+    rebuilt.exec('UPDATE files SET indexed_at = indexed_at + 1000');
+    expect(repoMap(reordered, input)).toEqual(ranked);
   });
 
   it('supports repoMap, symbolOutline, readSymbol, and findReferences across TS and C#', async () => {

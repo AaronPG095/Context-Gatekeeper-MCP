@@ -11,6 +11,7 @@ type ExportEntry = { name: string; space: Space; target: TypeScriptTarget | null
 export interface TypeScriptExports {
   named: ExportEntry[];
   stars: Array<{ source: string; typeOnly: boolean }>;
+  imports?: string[];
 }
 
 interface Scope {
@@ -66,6 +67,13 @@ function moduleSource(node: Node): string {
   const fragment = source?.namedChildren;
   // Only plain module specifiers participate in relative resolution.
   return fragment?.length === 1 && fragment[0].type === 'string_fragment' ? fragment[0].text : '';
+}
+
+export function extractModuleImports(root: Node): string[] {
+  return root.namedChildren
+    .filter((node) => node.type === 'import_statement' || node.type === 'export_statement')
+    .map(moduleSource)
+    .filter(Boolean);
 }
 
 function declare(bindings: Scope, space: Space, name: Node, binding: Binding): void {
@@ -205,7 +213,7 @@ function collectExports(root: Node, bindings: Scope): TypeScriptExports {
       }
     }
   }
-  return { named, stars };
+  return { named, stars, imports: extractModuleImports(root) };
 }
 
 function referenceSite(node: Node): { site: Node; space: Space } | undefined {
@@ -350,23 +358,28 @@ const UNKNOWN = Symbol('unresolved export');
 type Resolution = number | string | typeof UNKNOWN | undefined;
 
 /** Resolve relative modules against the indexed snapshot, including Node-style JS specifiers. */
-export function createTypeScriptResolver(modules: Map<string, IndexedModule>, indexedPaths: Set<string>) {
-  const candidates = (from: string, source: string): string[] => {
+export function createRelativeModuleResolver(typedPaths: ReadonlySet<string>, indexedPaths: ReadonlySet<string>) {
+  return (from: string, source: string, preferExact = false): string[] => {
     if (!/^\.\.?\//.test(source)) return [];
     const path = posix.join(posix.dirname(from), source);
+    if (preferExact && indexedPaths.has(path)) return [path];
     const extension = posix.extname(path);
     if (extension === '.mjs') return [path.slice(0, -4) + '.mts', path].filter((p) => indexedPaths.has(p));
     if (extension === '.cjs') return [path.slice(0, -4) + '.cts', path].filter((p) => indexedPaths.has(p));
     const files = (base: string) => ['.ts', '.tsx', '.d.ts', '.js', '.jsx']
       .map((ext) => base + ext).filter((p) => indexedPaths.has(p));
     if (extension === '.js' || extension === '.jsx') {
-      return [...files(path.slice(0, -extension.length)).filter((p) => modules.has(p)),
+      return [...files(path.slice(0, -extension.length)).filter((p) => typedPaths.has(p)),
         ...[path].filter((p) => indexedPaths.has(p))];
     }
     if (indexedPaths.has(path)) return [path];
     const direct = files(path);
     return direct.length ? direct : files(posix.join(path, 'index'));
   };
+}
+
+export function createTypeScriptResolver(modules: Map<string, IndexedModule>, indexedPaths: Set<string>) {
+  const candidates = createRelativeModuleResolver(new Set(modules.keys()), indexedPaths);
 
   function resolve(from: string, binding: TypeScriptTarget, stack: Set<string>): Resolution {
     if (typeof binding === 'number') return modules.get(from)?.declarations.get(binding) ?? UNKNOWN;
