@@ -1,6 +1,6 @@
 ---
 title: Plan - Feature: MCP 2026 Protocol Modernization & UX Polish (v1.1)
-status: in-progress
+status: shipped
 agent: Codex
 targetVersion: "1.1"
 ticket: local://CGK:CGK-Plan-MCP-Protocol-Modernization-2026-12
@@ -13,6 +13,7 @@ reviewVerdict: pass
 reviewSession: /root/reviewer
 baseBranch: main
 reviewFingerprint: acdc68f1324970c3824e18e1a297b5c65e44475686dfed08df2ac841b46f4bbc
+pr: https://github.com/AaronPG095/ContextPlane/pull/44
 ---
 
 ## Summary
