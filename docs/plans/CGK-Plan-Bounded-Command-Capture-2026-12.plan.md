@@ -1,7 +1,7 @@
 ---
 title: Plan - Feature: Bounded Command Capture
 ticket: local://CGK:CGK-Plan-Bounded-Command-Capture-2026-12
-status: in-progress
+status: shipped
 priority: 
 state: 
 due: 
@@ -20,6 +20,7 @@ reviewVerdict: pass
 reviewSession: 17045d4f-439d-4833-82fa-5ddefd88c5d5
 baseBranch: main
 reviewFingerprint: 4cc173a4d44ac21235c44bf881ce9951cd142e05416f88a58667dc87a89da67a
+pr: https://github.com/AaronPG095/Context-Gatekeeper-MCP/pull/40
 ---
 # Bounded Command Capture
 
