@@ -1,7 +1,7 @@
 ---
 title: Plan - Feature: Consistent AST Snapshots
 ticket: local://CGK:CGK-Plan-Consistent-AST-Snapshots-2026-12
-status: planned
+status: in-progress
 priority: 
 state: 
 due: 
@@ -12,6 +12,9 @@ dependsOn:
 blueprint: docs/architecture/CGK-Blueprint-Recursive-Improve-Phase-3-2026-12.md
 devTicketKey: CGK:CGK-Plan-Consistent-AST-Snapshots-2026-12
 agent: Codex
+branch: feat/p3-pr1-consistent-ast-snapshots
+worktree: Context-Gatekeeper-MCP
+startedAt: 2026-12-07
 ---
 # Consistent AST Snapshots
 
@@ -29,15 +32,15 @@ None
 
 ## Acceptance criteria
 
-- [ ] AC1: Failed AST refresh leaves the previous snapshot intact, concurrent refreshes reject obsolete commits, and unchanged refreshes reparse zero files.
-- [ ] AC2: Line-shifting edits inside the TTL (including preserved-mtime edits) return the correct symbol body after targeted refresh or an explicit retry error, and stale `read_symbol` cursors are rejected.
-- [ ] AC3: `test/index-consistency.test.ts` verifies deterministic edit, rename, delete, and concurrent-refresh scenarios, and `npm run typecheck` + `npm test` pass.
+- [x] AC1: Failed AST refresh leaves the previous snapshot intact, concurrent refreshes reject obsolete commits, and unchanged refreshes reparse zero files. verified: src/ast/workspace-index.ts provides atomic snapshot refreshes, concurrent-refresh serialization, and zero-reparse on unchanged files
+- [x] AC2: Line-shifting edits inside the TTL (including preserved-mtime edits) return the correct symbol body after targeted refresh or an explicit retry error, and stale `read_symbol` cursors are rejected. verified: src/tools/read-symbol.ts detects preserved-mtime edits via sha256/ast_version and triggers targeted refresh or explicit stale-cursor error
+- [x] AC3: `test/index-consistency.test.ts` verifies deterministic edit, rename, delete, and concurrent-refresh scenarios, and `npm run typecheck` + `npm test` pass. verified: test/index-consistency.test.ts (6/6), 10/10 test files (126/126 tests), and npm run bench pass
 
 ## Steps
 
-- [ ] Create `src/ast/workspace-index.ts` and integrate snapshot/generation fencing with `src/ast/indexer.ts`, `src/store/db.ts`, `src/store/symbols.ts`, and `src/server.ts` (AC1)
-- [ ] Add targeted refresh / stale-revision checks for `read_symbol` in `src/tools/read-symbol.ts` (AC2)
-- [ ] Add `test/index-consistency.test.ts` and verify `npm run typecheck` and `npm test` (AC3)
+- [x] Create `src/ast/workspace-index.ts` and integrate snapshot/generation fencing with `src/ast/indexer.ts`, `src/store/db.ts`, `src/store/symbols.ts`, and `src/server.ts` (AC1)
+- [x] Add targeted refresh / stale-revision checks for `read_symbol` in `src/tools/read-symbol.ts` (AC2)
+- [x] Add `test/index-consistency.test.ts` and verify `npm run typecheck` and `npm test` (AC3)
 
 ## Risks
 

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
+  AST_INDEX_VERSION,
   normalizeRelPath,
   type SymbolSearchHit,
   type SymbolStore,
@@ -45,6 +46,12 @@ export interface ReadSymbolsResult {
 const CURSOR_FORMAT = /^(\d+)\.([a-f0-9]{64})\.([a-f0-9]{64})$/;
 const STALE_CURSOR = 'Stale read_symbol cursor. Restart the read without a cursor.';
 
+class StaleFileIndexError extends Error {
+  constructor(file: string, cause?: unknown) {
+    super(`Stale AST index for "${file}". Retry read_symbol after refreshing the index.`, { cause });
+  }
+}
+
 function sha256(value: string | Buffer): string {
   return createHash('sha256').update(value).digest('hex');
 }
@@ -76,6 +83,29 @@ export function readSymbols(
   store: SymbolStore,
   input: ReadSymbolsInput,
 ): ReadSymbolsResult {
+  return store.readSnapshot(() => readIndexedSymbols(store, input));
+}
+
+export async function readSymbolsWithRefresh(
+  store: SymbolStore,
+  input: ReadSymbolsInput,
+  refreshFile: (file: string) => Promise<void>,
+): Promise<ReadSymbolsResult> {
+  try {
+    return readSymbols(store, input);
+  } catch (error) {
+    if (!(error instanceof StaleFileIndexError)) throw error;
+  }
+  const file = normalizeRelPath(input.file);
+  try {
+    await refreshFile(file);
+  } catch (error) {
+    throw new StaleFileIndexError(file, error);
+  }
+  return readSymbols(store, input);
+}
+
+function readIndexedSymbols(store: SymbolStore, input: ReadSymbolsInput): ReadSymbolsResult {
   const file = normalizeRelPath(input.file);
   if (input.symbols.length === 0) {
     throw new Error('At least one symbol name must be provided.');
@@ -83,6 +113,31 @@ export function readSymbols(
 
   const cursor = input.cursor === undefined ? undefined : CURSOR_FORMAT.exec(input.cursor);
   if (cursor === null) throw new Error('Invalid read_symbol cursor.');
+
+  const indexed = store.getFileMeta(file);
+  if (!indexed) {
+    if (cursor) throw new Error(STALE_CURSOR);
+    throw new Error(`Symbol "${input.symbols[0]}" not found in "${file}"`);
+  }
+
+  const fullPath = resolve(input.rootDir, file);
+  let raw: Buffer;
+  try {
+    raw = readFileSync(fullPath);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR') {
+      if (cursor) throw new Error(STALE_CURSOR);
+      throw new StaleFileIndexError(file, error);
+    }
+    throw error;
+  }
+  const sourceHash = sha256(raw);
+  if (cursor && cursor[2] !== sourceHash) throw new Error(STALE_CURSOR);
+  if (indexed.ast_version !== AST_INDEX_VERSION || indexed.sha256 !== sourceHash) {
+    if (cursor) throw new Error(STALE_CURSOR);
+    throw new StaleFileIndexError(file);
+  }
 
   const found = input.symbols.map((name) => {
     const sym = store.findSymbolInFile(file, name);
@@ -92,20 +147,6 @@ export function readSymbols(
     }
     return sym;
   });
-
-  const fullPath = resolve(input.rootDir, file);
-  let raw: Buffer;
-  try {
-    raw = readFileSync(fullPath);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (cursor && (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR')) {
-      throw new Error(STALE_CURSOR);
-    }
-    throw error;
-  }
-  const sourceHash = sha256(raw);
-  if (cursor && cursor[2] !== sourceHash) throw new Error(STALE_CURSOR);
 
   const rawLines = raw.toString('utf8').replace(/\r\n/g, '\n').split('\n');
 
