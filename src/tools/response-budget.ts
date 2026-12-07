@@ -41,9 +41,12 @@ export function budgetPage(
   // Reserve space for the largest possible offset, including its decimal digits.
   const limit = offset + capacity - continuationText(body.length).length;
   const newline = body.lastIndexOf('\n', limit - 1);
-  let end = newline >= offset ? newline + 1 : limit;
-  // Keep UTF-16 surrogate pairs together when a long line must be split.
-  const next = body.charCodeAt(end);
-  if (next >= 0xdc00 && next <= 0xdfff) end -= 1;
+  const end = newline >= offset ? newline + 1 : safeFragmentEnd(body, limit);
   return { end, footer: continuationText(end) };
+}
+
+/** Keep UTF-16 surrogate pairs together when a long line must be split. */
+export function safeFragmentEnd(text: string, end: number): number {
+  const next = text.charCodeAt(end);
+  return next >= 0xdc00 && next <= 0xdfff ? end - 1 : end;
 }

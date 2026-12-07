@@ -12,7 +12,7 @@ A local-first **MCP server + CLI proxy** for coding agents (**Claude Code**, **O
 | Tool | Purpose | Key Inputs |
 | :--- | :--- | :--- |
 | `run_compact` | Execute command, strip ANSI/noise, index raw output in SQLite FTS5, return compact summary (or delta on repeat runs, optionally with inline `query` matches) + `artifact_id` | `command`, `cwd?`, `timeout_ms?`, `delta?`, `query?` |
-| `fetch_chunk` | Retrieve exact matching lines/stack traces from `artifact_id` via FTS5 search or line range (defaults to 120 lines and 8,000 characters for ranges) | `artifact_id`, `query?`, `line_range?`, `context_lines?`, `max_lines?` |
+| `fetch_chunk` | Retrieve exact output from an artifact by FTS5 query, inclusive line range, or the first 50 lines | `artifact_id`, `query?`, `line_range?`, `context_lines?`, `max_lines?`, `cursor?` |
 | `repo_map` | Compact structural overview of indexed files & exported symbols (ranked by inbound refs) or FTS5 symbol search via `query` | `path?`, `depth?`, `limit?`, `query?`, `root?` |
 | `symbol_outline` | Symbols, signatures, and line ranges in source order. Defaults to 80 symbols and supports case-insensitive substring filtering. | `file`, `root?`, `limit?`, `query?` |
 | `read_symbol` | Exact source body of one or more symbols (`symbol` or `symbols[]`), optionally with 1-hop callee signatures (`include_deps`) | `file`, `symbol?`, `symbols?`, `include_deps?`, `cursor?`, `root?` |
@@ -43,7 +43,7 @@ npm run build
 
 `npm run build` emits runtime code from `src/` into `dist/src/`. `npm run typecheck` also covers benchmarks.
 
-Run `npm run bench` after building to exercise the MCP server over stdio. The gate checks that `tools/list` stays under 900 `o200k_base` tokens, preserves diagnostics and exact evidence, and cuts fixture token counts by at least 60%, including follow-up requests and responses.
+Run `npm run bench` after building to exercise the MCP server over stdio. The gate checks that `tools/list` stays under 900 `o200k_base` tokens, preserves diagnostics and exact evidence, and cuts token counts by at least 60% on the failure fixture and 40% on the noisy query and long-line fixtures, including follow-up requests and responses.
 It also checks for at least 40% lower peak Node RSS on a 64 MiB mixed-stream command capture, comparing bounded capture with in-memory buffering in separate processes.
 
 Run `node scripts/smoke-tarball.mjs` after building to pack and install the npm package in a temporary directory. It checks CLI exit codes, the MCP handshake and package version, WASM symbol indexing, and exact output recovery with `fetch_chunk`. Pass an output directory to retain `verified.tgz` and its SHA-256 checksum. The publish workflow checks that checksum and publishes the smoke-tested tarball.
@@ -55,6 +55,12 @@ CI checks the build on Linux and Windows with Node 22.5.0 and current Node 22. T
 node --no-warnings dist/src/cli.js run "dotnet build MyApp.sln"
 node --no-warnings dist/src/cli.js fetch art_1a2b3c4d --query CS1002 --context 3
 ```
+
+`fetch_chunk` and `run_compact` with a query cap response text at 12,000 UTF-16 code units, including headers and any cursor. Query results place exact matching lines (marked `*`) before surrounding context (two lines on either side by default). Ranges default to 120 lines per page. `max_lines` (CLI `--max-lines`) sets a per-page line limit within the character budget.
+
+When a response ends with a cursor, call `fetch_chunk` again with the same artifact and selection arguments plus `cursor` (CLI `--cursor`). For a cursor from `run_compact`, pass its artifact ID and query to `fetch_chunk` to continue without rerunning the command. An evicted artifact returns an explicit error.
+
+To reassemble exact evidence, start after the header on MCP fetch pages and after the `[matches …]` line in a `run_compact` response. Strip the continuation footer, including its initial newline, and concatenate the evidence fragments directly. For CLI output, also remove the final newline added by the CLI. An oversized line can span pages and has its numbered prefix only on the first fragment.
 
 ### Command capture limits
 

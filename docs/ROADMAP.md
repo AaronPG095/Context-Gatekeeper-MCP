@@ -39,6 +39,13 @@ Prioritized token-efficiency improvements beyond **v0.1.1**.
 - [x] PR 3 added worktree-aware stats and the `--rule` and `--limit` filters.
 - [x] PR 4 expanded the PreToolUse hook, added `CGK_HOOK_ALLOWLIST`, and added the `hook test` dry run.
 
+### Phase 3 — Consistent Indexing and Exact Artifact Evidence
+
+- [x] PR 1 made AST snapshot refreshes atomic and rejects stale symbol cursors.
+- [x] PR 2 resolves TypeScript references to their declarations.
+- [x] PR 3 bounds memory during command capture and commits artifacts after ingestion.
+- [x] PR 4 budgets and paginates exact artifact evidence across MCP and CLI.
+
 ---
 
 ## Workflow & Prompt-Cache Principles

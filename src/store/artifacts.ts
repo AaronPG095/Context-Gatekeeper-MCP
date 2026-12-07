@@ -75,6 +75,10 @@ export function buildSafeFtsQuery(rawQuery: string, prefix = false): string {
 export class ArtifactStore {
   constructor(private readonly db: DatabaseSync) {}
 
+  readSnapshot<T>(read: () => T): T {
+    return withTransaction(this.db, 'read', read);
+  }
+
   saveArtifact(input: SaveArtifactInput | SaveCapturedArtifactInput): ArtifactRecord {
     const id = `art_${randomBytes(4).toString('hex')}`;
     const createdAt = Date.now();
@@ -162,16 +166,29 @@ export class ArtifactStore {
     startLine: number,
     endLine: number,
   ): ArtifactLineRow[] {
-    const start = Math.max(1, Math.floor(startLine));
-    const end = Math.max(start, Math.floor(endLine));
-    return this.db
-      .prepare(
-        `SELECT line_no, stream, text
-         FROM artifact_lines
-         WHERE artifact_id = ? AND line_no BETWEEN ? AND ?
-         ORDER BY line_no ASC`,
-      )
-      .all(artifactId, start, end) as unknown as ArtifactLineRow[];
+    return [...this.iterateLineRange(artifactId, startLine, Math.max(startLine, endLine))];
+  }
+
+  *iterateLineRange(
+    artifactId: string,
+    startLine: number,
+    endLine: number,
+  ): Generator<ArtifactLineRow> {
+    // node:sqlite decodes TEXT through the first NUL. Read those rows as bytes.
+    const statement = this.db.prepare(
+      `SELECT line_no, stream,
+              CASE WHEN instr(text, char(0)) > 0 THEN CAST(text AS BLOB) ELSE text END AS text
+       FROM artifact_lines
+       WHERE artifact_id = ? AND line_no BETWEEN ? AND ?
+       ORDER BY line_no ASC`,
+    );
+    const bindings = [artifactId, Math.max(1, Math.floor(startLine)), Math.floor(endLine)] as const;
+    const rows = typeof statement.iterate === 'function'
+      ? statement.iterate(...bindings)
+      : statement.all(...bindings).values();
+    for (const row of rows as unknown as Iterable<Omit<ArtifactLineRow, 'text'> & { text: string | Uint8Array }>) {
+      yield { ...row, text: typeof row.text === 'string' ? row.text : Buffer.from(row.text).toString('utf8') };
+    }
   }
 
   searchLines(
@@ -179,12 +196,13 @@ export class ArtifactStore {
     query: string,
     options: SearchLinesOptions = {},
   ): ArtifactLineRow[] {
+    const matches = this.searchLineNumbers(artifactId, query, Math.max(1, options.limit ?? 50));
+    return [...this.iterateSearchRows(artifactId, matches, Math.max(0, options.contextLines ?? 2))];
+  }
+
+  searchLineNumbers(artifactId: string, query: string, limit: number): number[] {
     const trimmed = query.trim();
     if (!trimmed) return [];
-
-    const contextLines = Math.max(0, options.contextLines ?? 2);
-    const limit = Math.max(1, options.limit ?? 50);
-
     let matchedLineNos: number[] = [];
     const ftsQuery = buildSafeFtsQuery(trimmed);
 
@@ -219,24 +237,27 @@ export class ArtifactStore {
       matchedLineNos = rows.map((r) => r.line_no);
     }
 
-    if (matchedLineNos.length === 0) return [];
+    return matchedLineNos;
+  }
 
-    const matchSet = new Set(matchedLineNos);
+  *iterateSearchRows(
+    artifactId: string,
+    matches: number[],
+    contextLines: number,
+    startLine = 1,
+    contextOnly = false,
+  ): Generator<ArtifactLineRow> {
+    const matchSet = new Set(matches);
     const ranges = mergeLineRanges(
-      matchedLineNos.map((n) => [Math.max(1, n - contextLines), n + contextLines]),
+      matches.map((n) => [Math.max(1, n - contextLines), n + contextLines]),
     );
-
-    const results: ArtifactLineRow[] = [];
     for (const [start, end] of ranges) {
-      const chunk = this.fetchByLineRange(artifactId, start, end);
-      for (const row of chunk) {
-        results.push({
-          ...row,
-          isMatch: matchSet.has(row.line_no),
-        });
+      if (end < startLine) continue;
+      for (const row of this.iterateLineRange(artifactId, Math.max(start, startLine), end)) {
+        const isMatch = matchSet.has(row.line_no);
+        if (!contextOnly || !isMatch) yield { ...row, isMatch };
       }
     }
-    return results;
   }
 
   private evictOldest(maxArtifacts: number): void {
