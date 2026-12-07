@@ -8,12 +8,11 @@ import type { OutputLine } from './artifacts.js';
 export const DEFAULT_DB_REL_PATH = join('.context-gatekeeper', 'index.db');
 
 /**
- * Returns the OS user-cache directory used for per-repository Context Gatekeeper
- * SQLite databases (`%LOCALAPPDATA%\context-gatekeeper` on Windows), or
- * `CGK_CACHE_DIR` when overridden (e.g., in isolated tests).
+ * Resolves the ContextPlane cache override, falling back to the legacy variable
+ * and then the existing OS user cache directory.
  */
 export function getCacheDir(): string {
-  const override = process.env.CGK_CACHE_DIR?.trim();
+  const override = process.env.CONTEXTPLANE_CACHE_DIR?.trim() || process.env.CGK_CACHE_DIR?.trim();
   if (override) return resolve(override);
   const cacheBase =
     process.platform === 'win32'
@@ -24,7 +23,7 @@ export function getCacheDir(): string {
 
 /**
  * Computes a deterministic OS user-cache SQLite path for `rootDir` so target
- * repositories never get untracked `.context-gatekeeper/` files.
+ * repositories never get untracked cache files.
  */
 export function getDefaultDbPath(rootDir: string = process.cwd()): string {
   const normRoot = resolve(rootDir);
@@ -207,7 +206,7 @@ export function insertArtifactLines(db: DatabaseSync, artifactId: string, lines:
 }
 
 /**
- * Opens (and initializes if needed) the Context Gatekeeper SQLite database
+ * Opens (and initializes if needed) the ContextPlane SQLite database
  * using Node's built-in `node:sqlite` (`DatabaseSync`) with FTS5 enabled.
  */
 export function withTransaction<T>(db: DatabaseSync, mode: 'read' | 'write', run: () => T): T {

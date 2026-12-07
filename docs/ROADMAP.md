@@ -1,4 +1,4 @@
-# Roadmap — Context-Gatekeeper-MCP
+# Roadmap — ContextPlane
 
 Prioritized token-efficiency improvements beyond **v0.1.1**.
 
@@ -23,14 +23,15 @@ Prioritized token-efficiency improvements beyond **v0.1.1**.
 - [x] **Codex Blueprint Slice 3 re-measurement:** Re-ran `v0.9.0` live MCP stdio vs. raw shell across summary-sufficient and `run_compact(..., query)` exact-evidence tasks (92.6%–99.8% token reduction, 0 recovery round-trips; nested Codex CLI trials blocked by sandbox).
 
 ### Milestone 3 (`v0.9.0` / `v1.0.0`) — Selective Hooks, Self-Auditing Stats & npm Release
-- [x] **Selective opt-in `PreToolUse` hook:** Auto-route *only* proven summary-sufficient commands (`dotnet`, `vitest`, `tsc`, `pytest`), respecting Slice 1's no-go on blind interception (`context-gatekeeper-mcp hook pre-tool-use`).
+- [x] **Selective opt-in `PreToolUse` hook:** Auto-route *only* proven summary-sufficient commands (`dotnet`, `vitest`, `tsc`, `pytest`), respecting Slice 1's no-go on blind interception (`contextplane hook pre-tool-use`).
 - [x] **CI benchmark check:** Guard against token regressions over MCP stdio and verify that the npm tarball works after installation on Linux and Windows.
 - [x] **Recursive Improve Phase** ([blueprint](architecture/CGK-Blueprint-Recursive-Improve-Phase-2026-12.md))
   - [x] PR 1 unified hook routing and compressor selection, and preserved CLI arguments.
   - [x] PR 2 bounded repository maps and exact symbol reads.
   - [x] PR 3 recorded net context cost and counted the raw-output baseline once across recovery calls.
   - [x] PR 4 added the installed-tarball and MCP stdio release gates.
-- [ ] **Public `v1.0.0` npm release:** Publish `context-gatekeeper-mcp` for zero-clone `npx -y context-gatekeeper-mcp` usage (`v1.0.0` release prep & `.github/workflows/publish.yml` merged; awaiting `npm login` / `NPM_TOKEN` publish).
+- [x] **Rename to ContextPlane (`contextplane`):** Renamed package, CLI (`contextplane` / `ctxplane`), MCP server, hooks, and docs with backward-compatible `CGK_*` env fallbacks.
+- [ ] **Public `v1.0.0` npm release:** Publish `contextplane` for zero-clone `npx -y contextplane` usage (`v1.0.0` release prep & `.github/workflows/publish.yml` merged; awaiting `npm login` / `NPM_TOKEN` publish).
 
 ### Phase 2 — Follow-up Improvements
 
@@ -57,8 +58,8 @@ See architecture blueprint: [Next-Era Architecture](architecture/CGK-Blueprint-N
 - [ ] **Phase 3 (`v1.3`) — Personalized PageRank `repo_map` & Task-Focused Ranking:** Upgrade `repo_map` to Personalized PageRank over the file/symbol graph seeded by git changes or `focus_files[]`.
 - [ ] **Phase 4 (`v1.4`) — Multi-Language Declaration Resolution:** Generalize `typescript-bindings.ts` into a pluggable `BindingResolver` for Python, Go, Rust, and C#.
 - [ ] **Phase 5 (`v1.5`) — SQLite Call Graph & Blast-Radius Impact Analysis:** Add `symbol_calls` edges and recursive-CTE 2-hop impact + targeted-test mapping.
-- [ ] **Phase 6 (`v1.6`) — Declarative Extensible Compressor Rules & JSON Folding:** Support `.context-gatekeeper/rules.json`, built-in JSON/NDJSON structural folding, and `rule test` CLI.
-- [ ] **Phase 7 (`v1.7`) — Optional MCP-to-MCP Compression Gateway:** Add `context-gatekeeper-mcp proxy` to spill oversized upstream MCP payloads into FTS5 + optional `--shrink-schemas`.
+- [ ] **Phase 6 (`v1.6`) — Declarative Extensible Compressor Rules & JSON Folding:** Support `.contextplane/rules.json`, built-in JSON/NDJSON structural folding, and `rule test` CLI.
+- [ ] **Phase 7 (`v1.7`) — Optional MCP-to-MCP Compression Gateway:** Add `contextplane proxy` to spill oversized upstream MCP payloads into FTS5 + optional `--shrink-schemas`.
 - [ ] **Phase 8 (`v1.8`) — Hash-Verified AST Symbol Editing (`edit_symbol`):** Add hash-verified symbol replacement primitive with immediate single-file re-indexing.
 - [ ] **Phase 9 (`v1.9`) — Optional Compiler-Grade Enrichment (SCIP & Passive LSP):** Add `index --scip` import and opt-in passive `--lsp` fallback for dynamic/ambiguous targets.
 - [ ] **Phase 10 (`v2.0`) — Opt-In Hybrid Semantic Retrieval & Session Context Ledger:** Add optional local symbol embeddings + FTS5 BM25 RRF fusion and `TokenHUD`-ready session ledgers.

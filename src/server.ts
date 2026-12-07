@@ -73,7 +73,7 @@ function readPackageVersion(): string {
 }
 
 /**
- * Creates the Context-Gatekeeper MCP server with 6 low-schema-token tools
+ * Creates the ContextPlane MCP server with 6 low-schema-token tools
  * backed by SQLite FTS5 and incremental Tree-sitter WASM indexing.
  */
 export function createGatekeeperServer(
@@ -141,7 +141,7 @@ export function createGatekeeperServer(
   };
 
   const server = new McpServer({
-    name: 'context-gatekeeper-mcp',
+    name: 'contextplane',
     version: readPackageVersion(),
   });
 

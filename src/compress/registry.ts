@@ -35,7 +35,7 @@ const ENV_ASSIGN_RE = /^(?:\$env:\w+\s*=|(?:set|export)\s+\w+=)/i;
 const SHELL_SYNTAX_RE = /[;|><`&\r\n]|\$\(/;
 
 const WRAPPED_COMMAND_RE =
-  /^(?:(?:\S*[/\\])?(?:npx|npm|pnpm|yarn|bunx)(?:\.(?:cmd|exe|ps1))?\s+(?:\S+\s+)*)?(?:"[^"]*[/\\]|'[^']*[/\\]|["']?(?:[^\s"']*[/\\])?)context-gatekeeper-mcp(?:\.(?:cmd|exe|ps1)|@[^\s"']+)?["']?(?=\s|$)/i;
+  /^(?:(?:\S*[/\\])?(?:npx|npm|pnpm|yarn|bunx)(?:\.(?:cmd|exe|ps1))?\s+(?:\S+\s+)*)?(?:"[^"]*[/\\]|'[^']*[/\\]|["']?(?:[^\s"']*[/\\])?)(?:contextplane|ctxplane|context-gatekeeper-mcp)(?:\.(?:cmd|exe|ps1)|@[^\s"']+)?["']?(?=\s|$)/i;
 const WRAPPED_NODE_CLI_RE =
   /^(?:\S*[/\\])?node(?:\.exe)?(?:\s+--[\w=-]+)*\s+["']?(?:[^"']*?[/\\])?dist[/\\]src[/\\]cli\.js["']?\s+run(?=\s|$)/i;
 

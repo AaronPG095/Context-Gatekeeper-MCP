@@ -1,4 +1,4 @@
-# Context-Gatekeeper-MCP
+# ContextPlane
 
 ## Development process (every AI: Claude, Codex, Gemini/Antigravity, Cursor)
 

@@ -20,6 +20,7 @@ const DEFAULT_IGNORED_DIRS = new Set([
   'build',
   'bin',
   'obj',
+  '.contextplane',
   '.context-gatekeeper',
   '.worktrees',
   'coverage',

@@ -56,7 +56,7 @@ async function main(): Promise<void> {
     });
   }
 
-  console.log('\n### Context-Gatekeeper-MCP Token Benchmark (gpt-tokenizer o200k_base)\n');
+  console.log('\n### ContextPlane Token Benchmark (gpt-tokenizer o200k_base)\n');
   console.log('| Scenario | Raw Tokens | Compressed Tokens | Reduction | Diagnostics |');
   console.log('| :--- | ---: | ---: | ---: | :---: |');
   for (const r of results) {

@@ -1,4 +1,4 @@
-# Context-Gatekeeper-MCP
+# ContextPlane
 
 A local-first **MCP server + CLI proxy** for coding agents (**Claude Code**, **OpenAI Codex**, **Google Antigravity / Gemini**, and **Cursor**) that cuts token burn by **89–97%** on verbose tool outputs and multi-file code exploration—without sacrificing accuracy.
 
@@ -28,13 +28,15 @@ Pass the repository-relative declaration `file` to narrow TypeScript and TSX res
 
 ### Zero-Clone (`npx`)
 ```powershell
-npx -y context-gatekeeper-mcp
+npx -y contextplane
 ```
+
+The installed package provides both `contextplane` and `ctxplane` as CLI commands.
 
 ### Local Clone
 ```powershell
-git clone https://github.com/AaronPG095/Context-Gatekeeper-MCP.git
-cd Context-Gatekeeper-MCP
+git clone https://github.com/AaronPG095/ContextPlane.git
+cd ContextPlane
 npm install
 npm run build
 ```
@@ -72,10 +74,10 @@ A capture can accept up to **128 MiB of combined stdout and stderr**, **1 MiB pe
 
 ## Drop-In MCP Client Configs (Windows / PowerShell-Safe)
 
-Use `npx -y context-gatekeeper-mcp` (once published to npm) or replace `<path-to-context-gatekeeper-mcp>` with your clone path.
+Use `npx -y contextplane` (once published to npm) or replace `<path-to-contextplane>` with your clone path.
 
 ### Selective Opt-In `PreToolUse` Hook
-This hook auto-routes standalone `dotnet build/test/restore/publish`, `vitest`, `tsc`, `pytest`, `go test/build/vet`, `node --test`, `cargo test/build/check/clippy`, `rg`, and `git grep` commands. It passes through commands with pipes, chains, redirects, subshells, or newlines, as well as commands already wrapped by Context Gatekeeper.
+This hook auto-routes standalone `dotnet build/test/restore/publish`, `vitest`, `tsc`, `pytest`, `go test/build/vet`, `node --test`, `cargo test/build/check/clippy`, `rg`, and `git grep` commands. It passes through commands with pipes, chains, redirects, subshells, or newlines, as well as commands already wrapped by `contextplane`, `ctxplane`, or the legacy `context-gatekeeper-mcp`.
 
 ```json
 {
@@ -86,7 +88,7 @@ This hook auto-routes standalone `dotnet build/test/restore/publish`, `vitest`, 
         "hooks": [
           {
             "type": "command",
-            "command": "context-gatekeeper-mcp hook pre-tool-use"
+            "command": "contextplane hook pre-tool-use"
           }
         ]
       }
@@ -95,24 +97,24 @@ This hook auto-routes standalone `dotnet build/test/restore/publish`, `vitest`, 
 }
 ```
 
-Set `CGK_HOOK_ALLOWLIST` in the hook's environment to add comma-separated command prefixes, such as `npm test,git status`. Prefixes are case-insensitive and end at a whitespace boundary or the end of the command. The same standalone and wrapper checks apply to extra prefixes.
+Set `CONTEXTPLANE_HOOK_ALLOWLIST` in the hook's environment to add comma-separated command prefixes, such as `npm test,git status`. If it is unset, the hook reads `CGK_HOOK_ALLOWLIST`. Prefixes are case-insensitive and end at a whitespace boundary or the end of the command. The same standalone and wrapper checks apply to extra prefixes.
 
 Preview the decision and see the compressor rule and rewritten command before enabling a hook. Pass shell expressions as a single quoted argument to preview the original text.
 
 ```powershell
-context-gatekeeper-mcp hook test go test ./...
-context-gatekeeper-mcp hook test 'rg pattern | head'
+contextplane hook test go test ./...
+contextplane hook test 'rg pattern | head'
 ```
 
 ### Antigravity / Gemini (`~/.gemini/config/mcp_config.json`)
 ```json
 {
   "mcpServers": {
-    "context-gatekeeper": {
+    "contextplane": {
       "command": "node",
       "args": [
         "--no-warnings",
-        "<path-to-context-gatekeeper-mcp>/dist/src/cli.js"
+        "<path-to-contextplane>/dist/src/cli.js"
       ]
     }
   }
@@ -123,11 +125,11 @@ context-gatekeeper-mcp hook test 'rg pattern | head'
 ```json
 {
   "mcpServers": {
-    "context-gatekeeper": {
+    "contextplane": {
       "command": "node",
       "args": [
         "--no-warnings",
-        "<path-to-context-gatekeeper-mcp>/dist/src/cli.js"
+        "<path-to-contextplane>/dist/src/cli.js"
       ]
     }
   }
@@ -136,20 +138,20 @@ context-gatekeeper-mcp hook test 'rg pattern | head'
 
 ### OpenAI Codex (`~/.codex/config.toml`)
 ```toml
-[mcp_servers.context-gatekeeper]
+[mcp_servers.contextplane]
 command = "node"
-args = ["--no-warnings", "<path-to-context-gatekeeper-mcp>/dist/src/cli.js"]
+args = ["--no-warnings", "<path-to-contextplane>/dist/src/cli.js"]
 ```
 
 ### Cursor (`.cursor/mcp.json`)
 ```json
 {
   "mcpServers": {
-    "context-gatekeeper": {
+    "contextplane": {
       "command": "node",
       "args": [
         "--no-warnings",
-        "<path-to-context-gatekeeper-mcp>/dist/src/cli.js"
+        "<path-to-contextplane>/dist/src/cli.js"
       ]
     }
   }
@@ -168,6 +170,8 @@ node dist/src/cli.js stats --suggestions --days 7
 node dist/src/cli.js stats --prune
 ```
 
+Set `CONTEXTPLANE_CACHE_DIR` to override the cache directory. A missing or blank value falls back to `CGK_CACHE_DIR` and then to the existing `context-gatekeeper` folder in your OS user cache.
+
 Telemetry counts characters as UTF-16 code units (JavaScript string length). The raw command baseline counts each stored output line plus one LF. Response counts include the full MCP text payload or CLI stdout, including formatting and any trailing newline. Each `run_compact` artifact contributes its raw baseline once. Every `fetch_chunk` response adds to that artifact's rule total and contributes zero additional baseline. Time filters select events by their own timestamps, so a period can include follow-up costs from runs outside the period.
 
 Stats estimate one token per four characters. Negative net savings show that the responses exceeded the baseline. Legacy events remain in the totals and are identified as `legacy_mixed` because older versions mixed byte and character baselines and clamped them to at least the response length.
@@ -176,7 +180,7 @@ Stats estimate one token per four characters. Negative net savings show that the
 
 Use `--rule <name>` to filter rule rows, heavy calls, and suggestions by compressor rule. Use `--limit <n>` to cap repository rows and the rows in each suggestion section. Overall totals cover all selected databases and calls in the time window.
 
-| Scenario | Raw Tokens | Gatekeeper Tokens | Reduction | Diagnostics |
+| Scenario | Raw Tokens | ContextPlane Tokens | Reduction | Diagnostics |
 | :--- | ---: | ---: | ---: | :---: |
 | `dotnet build` (verbose + 2 errors + 20 warnings) | 5,126 | 248 | **95.2%** | PASS |
 | `vitest run` (176 passing + 2 failing) | 3,274 | 125 | **96.2%** | PASS |

@@ -1,14 +1,14 @@
 {
-  "name": "context-gatekeeper-mcp",
+  "name": "contextplane",
   "version": "1.0.0",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/AaronPG095/Context-Gatekeeper-MCP.git"
+    "url": "git+https://github.com/AaronPG095/ContextPlane.git"
   },
-  "homepage": "https://github.com/AaronPG095/Context-Gatekeeper-MCP#readme",
+  "homepage": "https://github.com/AaronPG095/ContextPlane#readme",
   "bugs": {
-    "url": "https://github.com/AaronPG095/Context-Gatekeeper-MCP/issues"
+    "url": "https://github.com/AaronPG095/ContextPlane/issues"
   },
   "keywords": [
     "mcp",
@@ -31,7 +31,8 @@
   "main": "./dist/src/index.js",
   "types": "./dist/src/index.d.ts",
   "bin": {
-    "context-gatekeeper-mcp": "./dist/src/cli.js"
+    "contextplane": "./dist/src/cli.js",
+    "ctxplane": "./dist/src/cli.js"
   },
   "files": [
     "dist/src",

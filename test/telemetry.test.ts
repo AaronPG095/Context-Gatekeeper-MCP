@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { encode } from 'gpt-tokenizer/encoding/o200k_base';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createGatekeeperServer } from '../src/server.js';
 import { ArtifactStore } from '../src/store/artifacts.js';
 import { getCacheDir, getDefaultDbPath, openDatabase } from '../src/store/db.js';
@@ -29,6 +29,7 @@ function makeTempDir(prefix: string): string {
 }
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     if (dir) rmSync(dir, { recursive: true, force: true });
@@ -85,7 +86,7 @@ describe('TelemetryStore and stats aggregation', () => {
     }
 
     const cliPath = resolve('dist/src/cli.js');
-    const options = { env: { ...process.env, CGK_CACHE_DIR: cacheDir } };
+    const options = { env: { ...process.env, CONTEXTPLANE_CACHE_DIR: cacheDir } };
     const { stdout } = await execFileAsync(
       process.execPath, [cliPath, 'stats', '--suggestions', '--days', '1', '--json'], options,
     );
@@ -420,19 +421,22 @@ describe('TelemetryStore and stats aggregation', () => {
     expect(parsed.repos[0].rootDir).toBe(ws);
   });
 
-  it('honors CGK_CACHE_DIR, hides inactive DBs in report, and prunes stale DBs', () => {
+  it('prefers the new cache override and falls back to CGK_CACHE_DIR', () => {
+    const legacyDir = makeTempDir('cgk-cache-');
+    const cacheDir = makeTempDir('contextplane-cache-');
+    vi.stubEnv('CGK_CACHE_DIR', legacyDir);
+    vi.stubEnv('CONTEXTPLANE_CACHE_DIR', cacheDir);
+    expect(getCacheDir()).toBe(cacheDir);
+    vi.stubEnv('CONTEXTPLANE_CACHE_DIR', ' ');
+    expect(getCacheDir()).toBe(legacyDir);
+    vi.stubEnv('CONTEXTPLANE_CACHE_DIR', undefined);
+    expect(getCacheDir()).toBe(legacyDir);
+  });
+
+  it('hides inactive DBs in report and prunes stale DBs', () => {
     const cacheDir = makeTempDir('cgk-prune-cache-');
     const realRepo = makeTempDir('cgk-real-repo-');
     const deletedRepo = join(cacheDir, 'does-not-exist-repo');
-
-    const prevEnv = process.env.CGK_CACHE_DIR;
-    process.env.CGK_CACHE_DIR = cacheDir;
-    try {
-      expect(getCacheDir()).toBe(cacheDir);
-    } finally {
-      if (prevEnv === undefined) delete process.env.CGK_CACHE_DIR;
-      else process.env.CGK_CACHE_DIR = prevEnv;
-    }
 
     const activeDb = join(cacheDir, 'active.db');
     const inactiveRealDb = join(cacheDir, 'inactive-real.db');
@@ -496,8 +500,8 @@ describe('TelemetryStore and stats aggregation', () => {
     const defaultRepo = makeTempDir('cgk-default-repo-');
     const otherRepo = makeTempDir('cgk-other-repo-');
 
-    const prevEnv = process.env.CGK_CACHE_DIR;
-    process.env.CGK_CACHE_DIR = cacheDir;
+    const prevEnv = process.env.CONTEXTPLANE_CACHE_DIR;
+    process.env.CONTEXTPLANE_CACHE_DIR = cacheDir;
 
     try {
       const instance = createGatekeeperServer({ rootDir: defaultRepo });
@@ -547,8 +551,8 @@ describe('TelemetryStore and stats aggregation', () => {
       expect(otherSummary?.calls).toBe(2);
       expect(defaultSummary?.calls).toBe(0);
     } finally {
-      if (prevEnv === undefined) delete process.env.CGK_CACHE_DIR;
-      else process.env.CGK_CACHE_DIR = prevEnv;
+      if (prevEnv === undefined) delete process.env.CONTEXTPLANE_CACHE_DIR;
+      else process.env.CONTEXTPLANE_CACHE_DIR = prevEnv;
     }
   });
 });

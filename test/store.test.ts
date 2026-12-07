@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { indexWorkspace } from '../src/ast/indexer.js';
 import { ArtifactStore } from '../src/store/artifacts.js';
 import { getDefaultDbPath, openDatabase } from '../src/store/db.js';
@@ -12,6 +12,7 @@ describe('ArtifactStore (node:sqlite FTS5)', () => {
   const dbs: Array<ReturnType<typeof openDatabase>> = [];
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     while (dbs.length > 0) {
       dbs.pop()?.close();
     }
@@ -94,6 +95,8 @@ describe('ArtifactStore (node:sqlite FTS5)', () => {
   });
 
   it('computes deterministic OS cache paths outside target repos', () => {
+    vi.stubEnv('CONTEXTPLANE_CACHE_DIR', undefined);
+    vi.stubEnv('CGK_CACHE_DIR', undefined);
     const p1 = getDefaultDbPath('C:\\Repos\\Alpha');
     const p2 = getDefaultDbPath('C:\\Repos\\Alpha');
     const p3 = getDefaultDbPath('C:\\Repos\\Beta');
@@ -101,6 +104,26 @@ describe('ArtifactStore (node:sqlite FTS5)', () => {
     expect(p1).not.toBe(p3);
     expect(p1).toContain('context-gatekeeper');
     expect(p1).not.toContain('Alpha');
+  });
+
+  it('ignores both cache directories during workspace indexing', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'contextplane-index-'));
+    const db = openDatabase(':memory:');
+    dbs.push(db);
+    const symbols = new SymbolStore(db);
+
+    try {
+      writeFileSync(join(dir, 'visible.ts'), 'export function visible() {}\n');
+      for (const cacheDir of ['.contextplane', '.context-gatekeeper']) {
+        mkdirSync(join(dir, cacheDir));
+        writeFileSync(join(dir, cacheDir, 'ignored.ts'), 'export function ignored() {}\n');
+      }
+
+      expect(await indexWorkspace(symbols, dir)).toMatchObject({ indexed: 1, totalFiles: 1 });
+      expect(symbols.getFileMeta('visible.ts')).toBeDefined();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('migrates legacy pre-v0.2 databases missing summary_text via ALTER TABLE', () => {

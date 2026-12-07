@@ -1,4 +1,4 @@
-# Architecture — Context-Gatekeeper-MCP
+# Architecture — ContextPlane
 
 ## System Overview
 
@@ -8,7 +8,7 @@ flowchart LR
     Agent <-->|"MCP stdio (6 tools, 613 tokens)"| Server["src/server.ts\nMcpServer"]
 
     Server -->|"run_compact / fetch_chunk"| Runner["src/compress/\nPowerShell/POSIX + Rules"]
-    Runner -->|"Raw lines + FTS5"| DB[(".context-gatekeeper/index.db\nnode:sqlite WAL + FTS5")]
+    Runner -->|"Raw lines + FTS5"| DB[("OS user cache\nnode:sqlite WAL + FTS5")]
 
     Server -->|"repo_map / symbol_outline /\nread_symbol / find_references"| Indexer["src/ast/indexer.ts\nweb-tree-sitter WASM"]
     Indexer -->|"Incremental files/symbols/refs"| DB
@@ -28,6 +28,8 @@ flowchart LR
 
 SQLite databases are stored in the OS user cache directory (`%LOCALAPPDATA%\context-gatekeeper\<hash>.db` on Windows, `~/.cache/context-gatekeeper/<hash>.db` on POSIX) so target repositories never get untracked files.
 
+`CONTEXTPLANE_CACHE_DIR` overrides the cache location, with `CGK_CACHE_DIR` as a fallback. The default directory retains its original name so existing artifacts and telemetry remain available.
+
 ### 1. Scratch Artifact & FTS5 Store
 - `artifacts (id, command, cwd, exit_code, duration_ms, raw_bytes, raw_lines, summary_bytes, summary_text, created_at)`
 - `artifact_lines (id, artifact_id, line_no, stream, text)`
@@ -39,7 +41,7 @@ SQLite databases are stored in the OS user cache directory (`%LOCALAPPDATA%\cont
 - `symbols_fts USING fts5(name, qualified_name, signature)` — synchronized via triggers for fast `repo_map(query)` concept jumps.
 - `symbol_refs (id, file_id, symbol_name, line_no, col_no, snippet)`
 
-Incremental indexing skips unchanged files in `O(1)` stat time via `mtime_ms`, falls back to `sha256` content hashing when mtimes change without edits, respects `.gitignore` + default ignores (`node_modules`, `dist`, `bin`, `obj`, `.context-gatekeeper`), and prunes deleted files.
+Incremental indexing skips unchanged files in `O(1)` stat time via `mtime_ms`, falls back to `sha256` content hashing when mtimes change without edits, respects `.gitignore` + default ignores (`node_modules`, `dist`, `bin`, `obj`, `.contextplane`, `.context-gatekeeper`), and prunes deleted files.
 
 ---
 
@@ -66,5 +68,5 @@ Incremental indexing skips unchanged files in `O(1)` stat time via `mtime_ms`, f
 ## Cross-Checking with `TokenHUD`
 
 To verify real-world session savings alongside `TokenHUD`:
-1. Run a baseline exploration/build/test session without `context-gatekeeper` and record `TokenHUD` input/tool-result token totals.
-2. Enable `context-gatekeeper` in your client's MCP config, repeat the same task using `run_compact` / `fetch_chunk` and `repo_map` → `symbol_outline` → `read_symbol`, and compare `TokenHUD` tool-output + file-read tokens against the `o200k_base` benchmark baseline.
+1. Run a baseline exploration/build/test session without `contextplane` and record `TokenHUD` input/tool-result token totals.
+2. Enable `contextplane` in your client's MCP config, repeat the same task using `run_compact` / `fetch_chunk` and `repo_map` → `symbol_outline` → `read_symbol`, and compare `TokenHUD` tool-output + file-read tokens against the `o200k_base` benchmark baseline.
