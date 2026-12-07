@@ -1,7 +1,7 @@
 ---
 title: Plan - Feature: Consistent AST Snapshots
 ticket: local://CGK:CGK-Plan-Consistent-AST-Snapshots-2026-12
-status: in-progress
+status: shipped
 priority: 
 state: 
 due: 
@@ -20,6 +20,7 @@ reviewVerdict: pass
 reviewSession: 0a23b7b9-c344-4a9b-93a8-504fe8ee36cb
 baseBranch: main
 reviewFingerprint: 27ad40b197e3479ddee0d2fbe09cb05733d4837f040cf342f0afc356c5c97d3f
+pr: https://github.com/AaronPG095/Context-Gatekeeper-MCP/pull/38
 ---
 # Consistent AST Snapshots
 
