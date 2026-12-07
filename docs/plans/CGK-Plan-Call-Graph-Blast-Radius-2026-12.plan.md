@@ -1,6 +1,6 @@
 ---
 title: Plan - Feature: SQLite Call Graph & Blast-Radius Impact Analysis (v1.5)
-status: in-progress
+status: shipped
 agent: Codex
 targetVersion: "1.5"
 ticket: local://CGK:CGK-Plan-Call-Graph-Blast-Radius-2026-12
@@ -13,6 +13,7 @@ reviewVerdict: pass
 reviewSession: /root/review
 baseBranch: main
 reviewFingerprint: 2f3ecbfe5fbd194fbb877ed4143ca824d1c32afca6483e3e0b3b83f08ffb6c06
+pr: https://github.com/AaronPG095/ContextPlane/pull/48
 ---
 
 ## Summary
