@@ -92,6 +92,7 @@ describe('ArtifactStore (node:sqlite FTS5)', () => {
     expect(store.getArtifact(ids[1])).toBeUndefined();
     expect(store.getArtifact(ids[2])).toBeDefined();
     expect(store.getArtifact(ids[3])).toBeDefined();
+    expect(store.listArtifactIds()).toEqual([ids[3], ids[2]]);
   });
 
   it('computes deterministic OS cache paths outside target repos', () => {

@@ -161,6 +161,12 @@ export class ArtifactStore {
     return row;
   }
 
+  listArtifactIds(): string[] {
+    return (this.db
+      .prepare('SELECT id FROM artifacts ORDER BY created_at DESC, rowid DESC')
+      .all() as { id: string }[]).map(({ id }) => id);
+  }
+
   fetchByLineRange(
     artifactId: string,
     startLine: number,
