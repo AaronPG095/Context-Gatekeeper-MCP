@@ -1,7 +1,7 @@
 ---
 title: Plan - Feature: TypeScript Declaration References
 ticket: local://CGK:CGK-Plan-TypeScript-Declaration-References-2026-12
-status: planned
+status: in-progress
 priority: 
 state: 
 due: 
@@ -12,6 +12,9 @@ dependsOn:
 blueprint: docs/architecture/CGK-Blueprint-Recursive-Improve-Phase-3-2026-12.md
 devTicketKey: CGK:CGK-Plan-TypeScript-Declaration-References-2026-12
 agent: Codex
+branch: feat/p3-pr2-ts-declaration-refs
+worktree: Context-Gatekeeper-MCP
+startedAt: 2026-12-07
 ---
 # TypeScript Declaration References
 
@@ -29,15 +32,15 @@ None
 
 ## Acceptance criteria
 
-- [ ] AC1: `find_references` accepts an optional declaration `file` and resolves supported TS/TSX references (same-name exports, import aliases, relative re-exports, lexical shadowing, target renames) with 0 false positives and >=95% recall.
-- [ ] AC2: `read_symbol(include_deps)` uses resolved declaration identities for TS/TSX dependencies while preserving name-only lookup for other languages and callers without `file`.
-- [ ] AC3: `test/typescript-references.test.ts` and `benchmarks/nav-bench.ts` verify >=30% fewer end-to-end tokens on the collision corpus with 100% required targets recovered, and `npm run typecheck` + `npm test` pass.
+- [x] AC1: `find_references` accepts an optional declaration `file` and resolves supported TS/TSX references (same-name exports, import aliases, relative re-exports, lexical shadowing, target renames) with 0 false positives and >=95% recall. verified: find_references accepts optional declaration file and resolves TS/TSX references with 0 false positives and >=95% recall
+- [x] AC2: `read_symbol(include_deps)` uses resolved declaration identities for TS/TSX dependencies while preserving name-only lookup for other languages and callers without `file`. verified: read_symbol(include_deps) uses resolved declaration identities while preserving name-only lookup for other languages
+- [x] AC3: `test/typescript-references.test.ts` and `benchmarks/nav-bench.ts` verify >=30% fewer end-to-end tokens on the collision corpus with 100% required targets recovered, and `npm run typecheck` + `npm test` pass. verified: 11/11 test files (131/131 tests) and npm run bench (81.2% collision-corpus reduction, 3/3 targets) pass
 
 ## Steps
 
-- [ ] Create `src/ast/typescript-bindings.ts` and integrate declaration-identity resolution into `src/ast/extract.ts`, `src/ast/indexer.ts`, `src/store/db.ts`, and `src/store/symbols.ts` (AC1, AC2)
-- [ ] Wire optional declaration `file` into `src/tools/find-references.ts`, `src/server.ts`, and `README.md` (AC1, AC2)
-- [ ] Add `test/typescript-references.test.ts` and collision benchmark in `benchmarks/nav-bench.ts` + `benchmarks/run.ts`, and verify `npm run typecheck`, `npm test`, and `npm run bench` (AC3)
+- [x] Create `src/ast/typescript-bindings.ts` and integrate declaration-identity resolution into `src/ast/extract.ts`, `src/ast/indexer.ts`, `src/store/db.ts`, and `src/store/symbols.ts` (AC1, AC2)
+- [x] Wire optional declaration `file` into `src/tools/find-references.ts`, `src/server.ts`, and `README.md` (AC1, AC2)
+- [x] Add `test/typescript-references.test.ts` and collision benchmark in `benchmarks/nav-bench.ts` + `benchmarks/run.ts`, and verify `npm run typecheck`, `npm test`, and `npm run bench` (AC3)
 
 ## Risks
 

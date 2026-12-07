@@ -1,7 +1,7 @@
 import { encode } from 'gpt-tokenizer/encoding/o200k_base';
 import { compressOutput } from '../src/compress/registry.js';
 import { getAllBenchmarkFixtures } from './fixtures.js';
-import { MIN_NAV_REDUCTION_PCT, runBudgetedNavBenchmark, runNavBenchmark } from './nav-bench.js';
+import { MIN_NAV_REDUCTION_PCT, runBudgetedNavBenchmark, runCollisionNavBenchmark, runNavBenchmark } from './nav-bench.js';
 import { runStdioBenchmark } from './stdio-bench.js';
 
 const MIN_REDUCTION_PCT = 60;
@@ -89,6 +89,10 @@ async function main(): Promise<void> {
   const budgeted = await runBudgetedNavBenchmark();
   console.log(`Budgeted navigation vs. uncapped responses (including continuations) | ${budgeted.rawTokens} -> ${budgeted.navTokens} tokens | ${budgeted.reductionPct.toFixed(1)}% | ${budgeted.passed ? 'PASS' : 'FAIL'}\n`);
   allPassed &&= budgeted.passed;
+
+  const collision = await runCollisionNavBenchmark();
+  console.log(`TypeScript declaration references vs. name-only lookup | ${collision.rawTokens} -> ${collision.navTokens} tokens | ${collision.reductionPct.toFixed(1)}% | ${collision.recovered}/${collision.required} targets | ${collision.passed ? 'PASS' : 'FAIL'}\n`);
+  allPassed &&= collision.passed;
 
   await runStdioBenchmark();
 

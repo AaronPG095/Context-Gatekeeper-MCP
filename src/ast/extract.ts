@@ -1,11 +1,13 @@
 import type Parser from 'web-tree-sitter';
 import type { SymbolInput, SymbolRefInput } from '../store/symbols.js';
 import type { SupportedLang } from './parser.js';
+import { extractTypeScriptBindings, isTypeScript, type TypeScriptExports } from './typescript-bindings.js';
 
 export interface ExtractedFileAst {
   symbols: SymbolInput[];
   refs: SymbolRefInput[];
   lineCount: number;
+  tsExports?: TypeScriptExports;
 }
 
 type SyntaxNode = Parser.SyntaxNode;
@@ -97,13 +99,14 @@ export function extractFileAst(
     } else if (lang === 'go' || lang === 'rust') {
       walkGoOrRust(tree.rootNode, lang, lines, undefined, symbols, addRef);
     } else {
-      walkTypeScript(tree.rootNode, lines, undefined, false, symbols, addRef);
+      walkTypeScript(tree.rootNode, lines, undefined, false, symbols, addRef, isTypeScript(lang));
     }
 
     return {
       symbols,
       refs,
       lineCount: lines.length,
+      tsExports: isTypeScript(lang) ? extractTypeScriptBindings(tree.rootNode, lines, refs) : undefined,
     };
   } finally {
     tree.delete();
@@ -227,12 +230,13 @@ function walkTypeScript(
   parentExported: boolean,
   symbols: SymbolInput[],
   addRef: (name: string | undefined, node: SyntaxNode) => void,
+  trackDeclarations: boolean,
 ): void {
   const t = node.type;
 
   if (t === 'export_statement') {
     for (const child of node.namedChildren) {
-      walkTypeScript(child, lines, parentQualified, true, symbols, addRef);
+      walkTypeScript(child, lines, parentQualified, true, symbols, addRef, trackDeclarations);
     }
     return;
   }
@@ -245,8 +249,9 @@ function walkTypeScript(
     t === 'type_alias_declaration' ||
     t === 'enum_declaration'
   ) {
-    const name = getFieldText(node, 'name');
-    if (name) {
+    const nameNode = node.childForFieldName('name');
+    if (nameNode) {
+      const name = nameNode.text;
       const kind = t
         .replace('abstract_class_declaration', 'class')
         .replace('_declaration', '')
@@ -262,11 +267,12 @@ function walkTypeScript(
         startLine: node.startPosition.row + 1,
         endLine: node.endPosition.row + 1,
         parentQualifiedName: parentQualified,
+        ...(trackDeclarations && { tsDeclaration: declarationSpan(node, nameNode) }),
       });
 
       const body = node.childForFieldName('body');
       if (body) {
-        walkTypeScript(body, lines, qualifiedName, false, symbols, addRef);
+        walkTypeScript(body, lines, qualifiedName, false, symbols, addRef, trackDeclarations);
       }
       // Also collect type references on heritage/params outside body.
       for (const child of node.namedChildren) {
@@ -279,8 +285,9 @@ function walkTypeScript(
   }
 
   if (t === 'method_definition' || t === 'method_signature') {
-    const name = getFieldText(node, 'name');
-    if (name) {
+    const nameNode = node.childForFieldName('name');
+    if (nameNode) {
+      const name = nameNode.text;
       const qualifiedName = parentQualified ? `${parentQualified}.${name}` : name;
       symbols.push({
         name,
@@ -292,6 +299,7 @@ function walkTypeScript(
         startLine: node.startPosition.row + 1,
         endLine: node.endPosition.row + 1,
         parentQualifiedName: parentQualified,
+        ...(trackDeclarations && { tsDeclaration: declarationSpan(node, nameNode) }),
       });
       const body = node.childForFieldName('body');
       if (body) walkTypeScriptRefsOnly(body, addRef);
@@ -324,6 +332,7 @@ function walkTypeScript(
           isExported: parentExported,
           startLine: node.startPosition.row + 1,
           endLine: node.endPosition.row + 1,
+          ...(trackDeclarations && { tsDeclaration: declarationSpan(decl, nameNode) }),
         });
         walkTypeScriptRefsOnly(valNode, addRef);
       } else if (valNode) {
@@ -361,8 +370,12 @@ function walkTypeScript(
   }
 
   for (const child of node.namedChildren) {
-    walkTypeScript(child, lines, parentQualified, false, symbols, addRef);
+    walkTypeScript(child, lines, parentQualified, false, symbols, addRef, trackDeclarations);
   }
+}
+
+function declarationSpan(node: SyntaxNode, name: SyntaxNode) {
+  return { name: name.startIndex, start: node.startIndex, end: node.endIndex };
 }
 
 function walkTypeScriptRefsOnly(

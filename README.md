@@ -16,7 +16,9 @@ A local-first **MCP server + CLI proxy** for coding agents (**Claude Code**, **O
 | `repo_map` | Compact structural overview of indexed files & exported symbols (ranked by inbound refs) or FTS5 symbol search via `query` | `path?`, `depth?`, `limit?`, `query?`, `root?` |
 | `symbol_outline` | Symbols, signatures, and line ranges in source order. Defaults to 80 symbols and supports case-insensitive substring filtering. | `file`, `root?`, `limit?`, `query?` |
 | `read_symbol` | Exact source body of one or more symbols (`symbol` or `symbols[]`), optionally with 1-hop callee signatures (`include_deps`) | `file`, `symbol?`, `symbols?`, `include_deps?`, `cursor?`, `root?` |
-| `find_references` | Indexed call sites & type references across TS/JS, C#, and Python | `symbol`, `limit?`, `root?` |
+| `find_references` | Indexed call sites and type references | `symbol`, `file?`, `limit?`, `root?` |
+
+Pass the repository-relative declaration `file` to narrow TypeScript and TSX results to that declaration. This resolves lexical bindings, import aliases, and relative re-exports. Dynamic or ambiguous targets are omitted. Omitting `file`, or selecting a declaration file in another language, uses name-only matching. For TypeScript and TSX, `read_symbol(include_deps: true)` uses the same resolved declarations for dependency signatures.
 
 `repo_map` and `read_symbol` return up to 12,000 characters, including omission and continuation notices. For a continued symbol read, repeat the same arguments with the returned `cursor`. If the source changes, start again with a fresh read. A source line larger than one page continues as exact text on the next page.
 

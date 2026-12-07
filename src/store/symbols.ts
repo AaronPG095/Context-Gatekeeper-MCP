@@ -1,8 +1,9 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { createTypeScriptResolver, isTypeScript, type TypeScriptExports, type TypeScriptTarget } from '../ast/typescript-bindings.js';
 import { buildSafeFtsQuery } from './artifacts.js';
 import { withTransaction } from './db.js';
 
-export const AST_INDEX_VERSION = 1;
+export const AST_INDEX_VERSION = 2;
 
 export interface FileRecord {
   id: number;
@@ -25,6 +26,7 @@ export interface SymbolInput {
   startLine: number;
   endLine: number;
   parentQualifiedName?: string;
+  tsDeclaration?: { name: number; start: number; end: number };
 }
 
 export interface SymbolRecord {
@@ -39,6 +41,8 @@ export interface SymbolRecord {
   start_line: number;
   end_line: number;
   parent_id: number | null;
+  ts_start_offset: number | null;
+  ts_end_offset: number | null;
 }
 
 export interface SymbolRefInput {
@@ -46,6 +50,9 @@ export interface SymbolRefInput {
   lineNo: number;
   colNo: number;
   snippet: string;
+  scopedOnly?: boolean;
+  tsTarget?: TypeScriptTarget;
+  tsOffset?: number;
 }
 
 export interface SymbolRefRecord {
@@ -64,6 +71,7 @@ export interface UpsertFileIndexInput {
   lineCount: number;
   symbols: SymbolInput[];
   refs: SymbolRefInput[];
+  tsExports?: TypeScriptExports;
 }
 
 interface IndexChanges {
@@ -139,6 +147,7 @@ export class SymbolStore {
         const remove = this.db.prepare('DELETE FROM files WHERE rel_path = ?');
         for (const path of deleted) remove.run(path);
       }
+      if (files.length || deleted.length) this.resolveTypeScriptReferences();
       if (files.length || mtimes.length || deleted.length) {
         this.db.prepare("UPDATE meta SET value = ? WHERE key = 'ast_generation'")
           .run(String(generation + 1));
@@ -174,15 +183,16 @@ export class SymbolStore {
     const now = Date.now();
 
     const upsertFile = this.db.prepare(`
-      INSERT INTO files (rel_path, lang, sha256, mtime_ms, line_count, indexed_at, ast_version)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO files (rel_path, lang, sha256, mtime_ms, line_count, indexed_at, ast_version, ts_exports)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(rel_path) DO UPDATE SET
         lang = excluded.lang,
         sha256 = excluded.sha256,
         mtime_ms = excluded.mtime_ms,
         line_count = excluded.line_count,
         indexed_at = excluded.indexed_at,
-        ast_version = excluded.ast_version
+        ast_version = excluded.ast_version,
+        ts_exports = excluded.ts_exports
       RETURNING id
     `);
 
@@ -191,12 +201,12 @@ export class SymbolStore {
     const insertSymbol = this.db.prepare(`
       INSERT INTO symbols (
         file_id, name, qualified_name, kind, signature, docstring,
-        is_exported, start_line, end_line, parent_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        is_exported, start_line, end_line, parent_id, ts_name_offset, ts_start_offset, ts_end_offset
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const insertRef = this.db.prepare(`
-      INSERT INTO symbol_refs (file_id, symbol_name, line_no, col_no, snippet)
-      VALUES (?, ?, ?, ?, ?)
+      INSERT INTO symbol_refs (file_id, symbol_name, line_no, col_no, snippet, scoped_only, ts_binding, ts_offset)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const fileRow = upsertFile.get(
@@ -207,6 +217,7 @@ export class SymbolStore {
       input.lineCount,
       now,
       AST_INDEX_VERSION,
+      input.tsExports ? JSON.stringify(input.tsExports) : null,
     ) as { id: number };
     const fileId = fileRow.id;
 
@@ -229,12 +240,47 @@ export class SymbolStore {
         sym.startLine,
         sym.endLine,
         parentId,
+        sym.tsDeclaration?.name ?? null,
+        sym.tsDeclaration?.start ?? null,
+        sym.tsDeclaration?.end ?? null,
       );
       idByQualified.set(sym.qualifiedName, Number(info.lastInsertRowid));
     }
 
     for (const ref of input.refs) {
-      insertRef.run(fileId, ref.symbolName, ref.lineNo, ref.colNo, ref.snippet);
+      insertRef.run(
+        fileId, ref.symbolName, ref.lineNo, ref.colNo, ref.snippet, ref.scopedOnly ? 1 : 0,
+        ref.tsTarget === undefined ? null : JSON.stringify(ref.tsTarget), ref.tsOffset ?? null,
+      );
+    }
+  }
+
+  private resolveTypeScriptReferences(): void {
+    const files = this.db.prepare('SELECT id, rel_path, ts_exports FROM files').all() as Array<{
+      id: number; rel_path: string; ts_exports: string | null;
+    }>;
+    const declarations = this.db.prepare(`
+      SELECT id, file_id, ts_name_offset FROM symbols WHERE ts_name_offset IS NOT NULL
+    `).all() as Array<{ id: number; file_id: number; ts_name_offset: number }>;
+    const declarationsByFile = new Map<number, Map<number, number>>();
+    for (const { id, file_id, ts_name_offset } of declarations) {
+      let positions = declarationsByFile.get(file_id);
+      if (!positions) declarationsByFile.set(file_id, positions = new Map());
+      positions.set(ts_name_offset, id);
+    }
+    const modules = new Map(files.flatMap((file) => file.ts_exports === null ? [] : [[file.rel_path, {
+      exports: JSON.parse(file.ts_exports) as TypeScriptExports,
+      declarations: declarationsByFile.get(file.id) ?? new Map<number, number>(),
+    }]] as const));
+    const resolve = createTypeScriptResolver(modules, new Set(files.map((file) => file.rel_path)));
+    const refs = this.db.prepare(`
+      SELECT r.id, r.ts_binding, r.target_symbol_id, f.rel_path FROM symbol_refs r
+      JOIN files f ON f.id = r.file_id WHERE r.ts_binding IS NOT NULL
+    `).all() as Array<{ id: number; ts_binding: string; target_symbol_id: number | null; rel_path: string }>;
+    const update = this.db.prepare('UPDATE symbol_refs SET target_symbol_id = ? WHERE id = ?');
+    for (const ref of refs) {
+      const target = resolve(ref.rel_path, JSON.parse(ref.ts_binding) as TypeScriptTarget);
+      if (target !== ref.target_symbol_id) update.run(target, ref.id);
     }
   }
 
@@ -280,7 +326,7 @@ export class SymbolStore {
         `SELECT s.file_id, COUNT(*) AS cnt
          FROM symbol_refs r
          JOIN symbols s ON s.name = r.symbol_name AND s.is_exported = 1 AND s.parent_id IS NULL
-         WHERE r.file_id != s.file_id
+         WHERE r.file_id != s.file_id AND r.scoped_only = 0
          GROUP BY s.file_id`,
       )
       .all() as Array<{ file_id: number; cnt: number }>;
@@ -338,17 +384,37 @@ export class SymbolStore {
       .get(norm, symbolQuery) as SymbolRecord | undefined;
   }
 
-  findReferences(symbolName: string, limit = 100): SymbolRefRecord[] {
+  findReferences(symbolName: string, limit = 100, declarationFile?: string): SymbolRefRecord[] {
+    return this.readSnapshot(() => this.queryReferences(symbolName, limit, declarationFile));
+  }
+
+  private queryReferences(symbolName: string, limit: number, declarationFile?: string): SymbolRefRecord[] {
+    let predicate = 'r.symbol_name = ? AND r.scoped_only = 0';
+    let target: string | number = symbolName;
+    if (declarationFile !== undefined) {
+      const file = this.getFileMeta(declarationFile);
+      if (!file) return [];
+      if (isTypeScript(file.lang)) {
+        const candidates = this.db.prepare(`
+          SELECT id, qualified_name FROM symbols WHERE file_id = ? AND (qualified_name = ? OR name = ?)
+          ORDER BY (qualified_name = ?) DESC LIMIT 2
+        `).all(file.id, symbolName, symbolName, symbolName) as Array<{ id: number; qualified_name: string }>;
+        if (!candidates.length || (candidates.length > 1 &&
+          (candidates[0].qualified_name !== symbolName || candidates[1].qualified_name === symbolName))) return [];
+        predicate = 'r.target_symbol_id = ?';
+        target = candidates[0].id;
+      }
+    }
     return this.db
       .prepare(
         `SELECT f.rel_path, r.symbol_name, r.line_no, r.col_no, r.snippet
          FROM symbol_refs r
          JOIN files f ON f.id = r.file_id
-         WHERE r.symbol_name = ?
+         WHERE ${predicate}
          ORDER BY f.rel_path ASC, r.line_no ASC, r.col_no ASC
          LIMIT ?`,
       )
-      .all(symbolName, Math.max(1, limit)) as unknown as SymbolRefRecord[];
+      .all(target, Math.max(1, limit)) as unknown as SymbolRefRecord[];
   }
 
   searchSymbols(query: string, limit = 30, pathPrefix?: string): SymbolSearchHit[] {
@@ -403,19 +469,25 @@ export class SymbolStore {
     startLine: number,
     endLine: number,
     limit = 15,
+    symbol?: SymbolRecord,
   ): SymbolSearchHit[] {
     const norm = normalizeRelPath(relPath);
+    const resolved = isTypeScript(this.getFileMeta(norm)?.lang);
+    const target = resolved ? 's.id = r.target_symbol_id' : 's.name = r.symbol_name AND r.scoped_only = 0';
+    const offsets = resolved && symbol?.ts_start_offset != null && symbol.ts_end_offset != null
+      ? [symbol.ts_start_offset, symbol.ts_end_offset] : undefined;
+    const span = offsets ? 'r.ts_offset >= ? AND r.ts_offset < ?' : 'r.line_no BETWEEN ? AND ?';
     return this.db
       .prepare(
         `SELECT DISTINCT f2.rel_path, s.qualified_name, s.kind, s.signature, s.start_line, s.end_line
          FROM symbol_refs r
          JOIN files f1 ON f1.id = r.file_id
-         JOIN symbols s ON s.name = r.symbol_name
+         JOIN symbols s ON ${target}
          JOIN files f2 ON f2.id = s.file_id
-         WHERE f1.rel_path = ? AND r.line_no BETWEEN ? AND ?
+         WHERE f1.rel_path = ? AND ${span}
          ORDER BY s.is_exported DESC, (f2.rel_path = f1.rel_path) DESC, f2.rel_path ASC, s.start_line ASC
          LIMIT ?`,
       )
-      .all(norm, startLine, endLine, Math.max(1, limit)) as unknown as SymbolSearchHit[];
+      .all(norm, ...(offsets ?? [startLine, endLine]), Math.max(1, limit)) as unknown as SymbolSearchHit[];
   }
 }

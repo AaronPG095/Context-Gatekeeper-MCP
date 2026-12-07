@@ -2,6 +2,7 @@ import type { SymbolStore } from '../store/symbols.js';
 
 export interface FindReferencesInput {
   symbol: string;
+  file?: string;
   limit?: number;
 }
 
@@ -19,7 +20,7 @@ export function findReferences(
   input: FindReferencesInput,
 ): FindReferencesResult {
   const symbol = input.symbol.trim();
-  const refs = store.findReferences(symbol, input.limit ?? 100);
+  const refs = store.findReferences(symbol, input.limit ?? 100, input.file);
   if (refs.length === 0) {
     return {
       symbol,
