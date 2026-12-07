@@ -64,7 +64,7 @@ describe('MCP stdio server & CLI proxy E2E', () => {
     const client = new Client({ name: 'cgk-test-client', version: '0.1.0' });
     await client.connect(transport);
     expect(client.getServerVersion()?.name).toBe('contextplane');
-    expect(client.getServerVersion()?.version).toBe('1.4.0');
+    expect(client.getServerVersion()?.version).toBe('1.5.0');
 
     const toolList = await client.listTools();
     const { tools } = toolList;
@@ -89,6 +89,14 @@ describe('MCP stdio server & CLI proxy E2E', () => {
 
     const schemaTokens = encode(JSON.stringify(toolList)).length;
     expect(schemaTokens).toBeLessThan(900);
+
+    const impact = execFileSync(process.execPath, [
+      CLI_PATH, '--root', dir, '--db', dbPath, 'impact', 'src/greeter.ts', 'Greeter',
+    ], { encoding: 'utf8' });
+    expect(JSON.parse(impact)).toEqual({
+      callers: [{ rel_path: 'src/greeter.ts', qualified_name: 'runGreet', start_line: 6, depth: 1 }],
+      tests: [],
+    });
     const mapSchema = tools.find((tool) => tool.name === 'repo_map')!.inputSchema;
     expect(mapSchema.properties?.focus_files).toMatchObject({ type: 'array', items: { type: 'string' } });
     expect(mapSchema.required ?? []).not.toContain('focus_files');

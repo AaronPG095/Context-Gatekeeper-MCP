@@ -5,7 +5,7 @@ import { goBindingResolver } from './bindings/go.js';
 import { pythonBindingResolver } from './bindings/python.js';
 import { rustBindingResolver } from './bindings/rust.js';
 import {
-  createTypeScriptResolver, extractModuleImports, extractTypeScriptBindings,
+  createTypeScriptResolver, extractTypeScriptBindings,
   type TypeScriptExports, type TypeScriptTarget,
 } from './typescript-bindings.js';
 import type { StaticBindings, StaticTarget } from './bindings/static.js';
@@ -41,10 +41,9 @@ const typeScript: BindingResolver = {
 };
 
 const javaScript: BindingResolver = {
+  ...typeScript,
   languages: ['javascript'],
   declarationQueries: false,
-  extract: (root) => ({ named: [], stars: [], imports: extractModuleImports(root) }),
-  prepare: () => () => null,
 };
 
 const resolvers = new Map(

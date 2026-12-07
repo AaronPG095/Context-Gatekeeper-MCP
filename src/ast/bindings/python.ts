@@ -105,7 +105,7 @@ export const pythonBindingResolver = staticResolver('python', (root, lines, refs
     const submodule = binding.source && binding.names.length && members.length
       ? [{ source: [binding.source, binding.names.join('.')].join(binding.source.endsWith('.') ? '' : '.'), names: members }]
       : [];
-    collector.reference(site, site, parts.at(-1)!, { tiers: [[lookup], submodule], space: typeOnly ? 'type' : undefined });
+    collector.reference(site, site, parts.at(-1)!, { tiers: [[lookup], submodule], space: typeOnly ? 'type' : undefined }, !typeOnly);
   }
   return { entries: collector.entries };
 }, () => ({

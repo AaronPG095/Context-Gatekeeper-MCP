@@ -6,7 +6,8 @@ import { isTypeScript, type TypeScriptExports, type TypeScriptTarget } from '../
 import { buildSafeFtsQuery } from './artifacts.js';
 import { withTransaction } from './db.js';
 
-export const AST_INDEX_VERSION = 4;
+const STATIC_BINDING_INDEX_VERSION = 4;
+export const AST_INDEX_VERSION = 5;
 
 export interface FileRecord {
   id: number;
@@ -60,6 +61,7 @@ export interface SymbolRefInput {
   bindingOffset?: number;
   tsTarget?: TypeScriptTarget;
   tsOffset?: number;
+  callOffset?: number;
 }
 
 export interface SymbolRefRecord {
@@ -96,6 +98,17 @@ export interface SymbolSearchHit {
   signature: string;
   start_line: number;
   end_line: number;
+}
+
+export interface SymbolImpact {
+  callers: Array<{ rel_path: string; qualified_name: string; start_line: number; depth: number }>;
+  tests: string[];
+}
+
+function isTestFile(path: string): boolean {
+  const filename = path.split('/').at(-1)!;
+  return /(?:^|\/)(?:tests?|__tests__|specs?)(?:\/)/i.test(path) ||
+    /(?:\.(?:test|spec)\.[cm]?[jt]sx?$|^test_.*\.py$|_test\.(?:py|go|rs)$|Tests?\.cs$)/i.test(filename);
 }
 
 export interface RepoMapFileEntry {
@@ -164,7 +177,10 @@ export class SymbolStore {
         const remove = this.db.prepare('DELETE FROM files WHERE rel_path = ?');
         for (const path of deleted) remove.run(path);
       }
-      if (files.length || deleted.length) this.resolveBindings();
+      if (files.length || deleted.length) {
+        this.resolveBindings();
+        this.syncCalls();
+      }
       if (files.length || mtimes.length || deleted.length) {
         this.db.prepare("UPDATE meta SET value = ? WHERE key = 'ast_generation'")
           .run(String(generation + 1));
@@ -225,8 +241,8 @@ export class SymbolStore {
     `);
     const insertRef = this.db.prepare(`
       INSERT INTO symbol_refs (
-        file_id, symbol_name, line_no, col_no, snippet, scoped_only, ts_binding, ts_offset, target_symbol_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        file_id, symbol_name, line_no, col_no, snippet, scoped_only, ts_binding, ts_offset, call_offset, target_symbol_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const fileRow = upsertFile.get(
@@ -276,6 +292,7 @@ export class SymbolStore {
       insertRef.run(
         fileId, ref.symbolName, ref.lineNo, ref.colNo, ref.snippet, ref.scopedOnly ? 1 : 0,
         JSON.stringify(binding) ?? null, ref.bindingOffset ?? ref.tsOffset ?? null,
+        ref.callOffset ?? null,
         typeof binding === 'number' ? idByOffset.get(binding) ?? null : null,
       );
     }
@@ -295,22 +312,23 @@ export class SymbolStore {
       if (!positions) declarationsByFile.set(file_id, positions = new Map());
       positions.set(ts_name_offset, id);
     }
-    const groups = new Map<BindingResolver, BindingFile[]>();
+    // JavaScript and TypeScript share module resolution while exposing different reference-query policies.
+    const groups = new Map<BindingResolver['prepare'], BindingFile[]>();
     for (const file of files) {
       const resolver = bindingResolverFor(file.lang);
-      if (file.ts_exports === null || !resolver?.declarationQueries) continue;
-      const group = groups.get(resolver) ?? [];
+      if (file.ts_exports === null || !resolver) continue;
+      const group = groups.get(resolver.prepare) ?? [];
       group.push({
         path: file.rel_path, lang: file.lang, metadata: JSON.parse(file.ts_exports) as BindingMetadata,
         declarations: declarationsByFile.get(file.id) ?? new Map(),
       });
-      groups.set(resolver, group);
+      groups.set(resolver.prepare, group);
     }
     const indexedPaths = new Set(files.map((file) => file.rel_path));
     const resolvers = new Map<string, ReturnType<BindingResolver['prepare']>>();
-    for (const [resolver, group] of groups) {
-      const resolve = resolver.prepare(group, indexedPaths);
-      for (const lang of resolver.languages) resolvers.set(lang, resolve);
+    for (const [prepare, group] of groups) {
+      const resolve = prepare(group, indexedPaths);
+      for (const { lang } of group) resolvers.set(lang, resolve);
     }
     const refs = this.db.prepare(`
       SELECT r.id, r.ts_binding, r.target_symbol_id, f.rel_path, f.lang FROM symbol_refs r
@@ -321,6 +339,26 @@ export class SymbolStore {
       const target = resolvers.get(ref.lang)?.(ref.rel_path, JSON.parse(ref.ts_binding) as BindingTarget) ?? null;
       if (target !== ref.target_symbol_id) update.run(target, ref.id);
     }
+  }
+
+  private syncCalls(): void {
+    // Cross-file bindings can change when a different file enters or leaves the snapshot.
+    this.db.exec(`
+      DELETE FROM symbol_calls WHERE ref_id IN (
+        SELECT id FROM symbol_refs WHERE call_offset IS NOT NULL AND target_symbol_id IS NULL
+      );
+      INSERT INTO symbol_calls (ref_id, caller_symbol_id, callee_symbol_id)
+      SELECT r.id, (
+        SELECT s.id FROM symbols s
+        WHERE s.file_id = r.file_id AND s.kind IN ('function', 'method', 'constructor', 'property')
+          AND s.ts_start_offset <= r.call_offset AND r.call_offset < s.ts_end_offset
+        ORDER BY s.ts_end_offset - s.ts_start_offset, s.id LIMIT 1
+      ), r.target_symbol_id
+      FROM symbol_refs r LEFT JOIN symbol_calls c ON c.ref_id = r.id
+      WHERE r.call_offset IS NOT NULL AND r.target_symbol_id IS NOT NULL
+        AND c.callee_symbol_id IS NOT r.target_symbol_id
+      ON CONFLICT(ref_id) DO UPDATE SET callee_symbol_id = excluded.callee_symbol_id;
+    `);
   }
 
   pruneDeletedFiles(existingRelPaths: Set<string>): number {
@@ -345,14 +383,15 @@ export class SymbolStore {
       references: this.db.prepare(`
         SELECT r.file_id, r.target_symbol_id AS symbol_id
         FROM symbol_refs r
-        WHERE r.target_symbol_id IS NOT NULL
+        JOIN files f ON f.id = r.file_id
+        WHERE r.target_symbol_id IS NOT NULL AND f.lang != 'javascript'
         UNION
         SELECT r.file_id, s.id
         FROM symbol_refs r
         JOIN files f ON f.id = r.file_id
         JOIN symbols s ON s.name = r.symbol_name AND s.is_exported = 1 AND s.parent_id IS NULL
         WHERE (f.lang NOT IN ('typescript', 'tsx') OR f.ts_exports IS NULL)
-          AND r.scoped_only = 0 AND r.target_symbol_id IS NULL
+          AND r.scoped_only = 0 AND (r.target_symbol_id IS NULL OR f.lang = 'javascript')
           AND s.file_id != r.file_id
       `).all() as RepoMapGraph['references'],
     }));
@@ -454,6 +493,48 @@ export class SymbolStore {
     return this.readSnapshot(() => this.queryReferences(symbolName, limit, declarationFile));
   }
 
+  getImpact(declarationFile: string, symbol: string): SymbolImpact | undefined {
+    return this.readSnapshot(() => {
+      const candidates = this.db.prepare(`
+        SELECT s.id, s.qualified_name FROM symbols s JOIN files f ON f.id = s.file_id
+        WHERE f.rel_path = ? AND (s.qualified_name = ? OR s.name = ?)
+        ORDER BY (s.qualified_name = ?) DESC LIMIT 2
+      `).all(normalizeRelPath(declarationFile), symbol, symbol, symbol) as Array<{
+        id: number; qualified_name: string;
+      }>;
+      const [target, other] = candidates;
+      if (!target || (other && (target.qualified_name !== symbol || other.qualified_name === symbol))) return;
+
+      const rows = this.db.prepare(`
+        WITH RECURSIVE callers(id, depth) AS (
+          VALUES (?, 0)
+          UNION
+          SELECT c.caller_symbol_id, callers.depth + 1
+          FROM callers JOIN symbol_calls c ON c.callee_symbol_id = callers.id
+          -- Within two hops, a cycle can only repeat the seed or the previous caller.
+          WHERE callers.depth < 2 AND c.caller_symbol_id NOT IN (?, callers.id)
+        ), nearest AS (
+          SELECT id, MIN(depth) AS depth FROM callers GROUP BY id
+        )
+        SELECT f.rel_path, s.qualified_name, s.start_line, n.depth
+        FROM nearest n JOIN symbols s ON s.id = n.id JOIN files f ON f.id = s.file_id
+        WHERE n.depth > 0
+        UNION ALL
+        SELECT DISTINCT f.rel_path, NULL, NULL, 0
+        FROM nearest n JOIN symbol_calls c ON c.callee_symbol_id = n.id
+        JOIN symbol_refs r ON r.id = c.ref_id JOIN files f ON f.id = r.file_id
+        WHERE n.depth < 2 AND c.caller_symbol_id IS NULL
+        ORDER BY depth, rel_path, start_line, qualified_name
+      `).all(target.id, target.id) as Array<
+        SymbolImpact['callers'][number] | { rel_path: string; qualified_name: null; start_line: null; depth: 0 }
+      >;
+      return {
+        callers: rows.filter((row) => row.qualified_name !== null),
+        tests: [...new Set(rows.map((row) => row.rel_path).filter(isTestFile))].sort(),
+      };
+    });
+  }
+
   private queryReferences(symbolName: string, limit: number, declarationFile?: string): SymbolRefRecord[] {
     let predicate = 'r.symbol_name = ? AND r.scoped_only = 0';
     let target: string | number = symbolName;
@@ -461,7 +542,7 @@ export class SymbolStore {
       const file = this.getFileMeta(declarationFile);
       if (!file) return [];
       if (bindingResolverFor(file.lang)?.declarationQueries &&
-        (file.ast_version >= AST_INDEX_VERSION || isTypeScript(file.lang))) {
+        (file.ast_version >= STATIC_BINDING_INDEX_VERSION || isTypeScript(file.lang))) {
         const candidates = this.db.prepare(`
           SELECT id, qualified_name FROM symbols WHERE file_id = ? AND (qualified_name = ? OR name = ?)
           ORDER BY (qualified_name = ?) DESC LIMIT 2

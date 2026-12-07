@@ -81,6 +81,16 @@ When a response ends with a cursor, call `fetch_chunk` again with the same artif
 
 To reassemble exact evidence, start after the header on MCP fetch pages and after the `[matches …]` line in a `run_compact` response. Strip the continuation footer, including its initial newline, and concatenate the evidence fragments directly. For CLI output, also remove the final newline added by the CLI. An oversized line can span pages and has its numbered prefix only on the first fragment.
 
+### Call graph impact
+
+```powershell
+contextplane --root . impact src/service.ts Service.update
+```
+
+Pass the declaration's repository-relative path and symbol name. Use the qualified name to disambiguate members. The JSON result lists callers with their source locations and shortest distance from the declaration, up to two incoming call hops. It also lists test files reached within those hops, including calls inside file-level test callbacks.
+
+The graph uses statically resolved calls in TypeScript, JavaScript, Python, Go, Rust, and C#. Dynamic dispatch and unresolved calls can leave gaps. Test files are recognized by conventional locations such as `tests/` or `__tests__/` and names such as `*.test.ts`, `*.spec.js`, `test_*.py`, and `*_test.go`.
+
 ### Command capture limits
 
 The CLI `run` command and MCP `run_compact` keep up to 1 MiB of normalized output or 8,192 lines in memory, whichever threshold is reached first. Larger captures spill to the OS temporary directory. They return a sampled summary with original line numbers, while `fetch_chunk` can retrieve all stored lines. The artifact becomes available after its lines and search index commit together.
