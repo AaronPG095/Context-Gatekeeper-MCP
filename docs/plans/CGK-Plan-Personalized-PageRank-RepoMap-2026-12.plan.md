@@ -1,6 +1,6 @@
 ---
 title: Plan - Feature: Personalized PageRank repo_map & Task-Focused Ranking (v1.3)
-status: in-progress
+status: shipped
 agent: Codex
 targetVersion: "1.3"
 ticket: local://CGK:CGK-Plan-Personalized-PageRank-RepoMap-2026-12
@@ -13,6 +13,7 @@ reviewVerdict: pass
 reviewSession: codex-v1.3-reviewer
 baseBranch: main
 reviewFingerprint: 4e056fc8dd665b08ba2dcb6c7b2ed9f546fae39172189631d71ff9371b8674c6
+pr: https://github.com/AaronPG095/ContextPlane/pull/46
 ---
 
 ## Summary
