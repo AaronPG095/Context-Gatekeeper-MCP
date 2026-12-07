@@ -103,7 +103,7 @@ function readPackageVersion(): string {
       // Try the next package location if this one cannot be read or parsed.
     }
   }
-  return '1.2.0';
+  return '1.3.0';
 }
 
 /**
@@ -330,7 +330,7 @@ function registerSession({
   server.registerTool(
     'repo_map',
     {
-      description: 'Map repository files and symbols, or search symbols by query.',
+      description: 'Rank files and symbols by relevance, or search by query.',
       annotations: readOnlyAnnotations,
       inputSchema: {
         path: z.string().optional(),
@@ -338,14 +338,15 @@ function registerSession({
         limit: z.number().int().positive().optional(),
         query: z.string().optional(),
         root: z.string().optional(),
+        focus_files: z.array(z.string()).optional(),
       },
     },
-    async ({ path, depth, limit, query, root }, extra) => {
+    async ({ path, depth, limit, query, root, focus_files }, extra) => {
       const started = Date.now();
       const ws = getWorkspace(root);
       await reportProgress(extra, 1, 'Preparing repository index');
       await ws.index.ensureIndexed();
-      const res = repoMap(ws.symbolStore, { path, depth, limit, query, rootDir: ws.rootDir });
+      const res = repoMap(ws.symbolStore, { path, depth, limit, query, focus_files, rootDir: ws.rootDir });
       safeRecord(ws.telemetryStore, {
         tool: 'repo_map',
         target: query ? `query:${query}` : (path ?? '.'),

@@ -3,7 +3,7 @@ import { createTypeScriptResolver, isTypeScript, type TypeScriptExports, type Ty
 import { buildSafeFtsQuery } from './artifacts.js';
 import { withTransaction } from './db.js';
 
-export const AST_INDEX_VERSION = 2;
+export const AST_INDEX_VERSION = 3;
 
 export interface FileRecord {
   id: number;
@@ -102,6 +102,12 @@ export interface RepoMapFileEntry {
     start_line: number;
     end_line: number;
   }>;
+}
+
+interface RepoMapGraph {
+  files: Array<{ id: number; rel_path: string; lang: string; line_count: number; imports: string | null }>;
+  symbols: Array<Pick<SymbolRecord, 'id' | 'file_id' | 'name' | 'kind' | 'is_exported' | 'parent_id'>>;
+  references: Array<{ file_id: number; symbol_id: number }>;
 }
 
 /**
@@ -266,8 +272,8 @@ export class SymbolStore {
   }
 
   private resolveTypeScriptReferences(): void {
-    const files = this.db.prepare('SELECT id, rel_path, ts_exports FROM files').all() as Array<{
-      id: number; rel_path: string; ts_exports: string | null;
+    const files = this.db.prepare('SELECT id, rel_path, lang, ts_exports FROM files').all() as Array<{
+      id: number; rel_path: string; lang: string; ts_exports: string | null;
     }>;
     const declarations = this.db.prepare(`
       SELECT id, file_id, ts_name_offset FROM symbols WHERE ts_name_offset IS NOT NULL
@@ -278,7 +284,7 @@ export class SymbolStore {
       if (!positions) declarationsByFile.set(file_id, positions = new Map());
       positions.set(ts_name_offset, id);
     }
-    const modules = new Map(files.flatMap((file) => file.ts_exports === null ? [] : [[file.rel_path, {
+    const modules = new Map(files.flatMap((file) => file.ts_exports === null || !isTypeScript(file.lang) ? [] : [[file.rel_path, {
       exports: JSON.parse(file.ts_exports) as TypeScriptExports,
       declarations: declarationsByFile.get(file.id) ?? new Map<number, number>(),
     }]] as const));
@@ -300,6 +306,33 @@ export class SymbolStore {
 
   getRepoMapEntries(pathPrefix?: string): RepoMapFileEntry[] {
     return this.readSnapshot(() => this.queryRepoMapEntries(pathPrefix));
+  }
+
+  getRepoMapGraph(): RepoMapGraph {
+    return this.readSnapshot(() => ({
+      files: this.db.prepare(`
+        SELECT id, rel_path, lang, line_count, json_extract(ts_exports, '$.imports') AS imports
+        FROM files ORDER BY rel_path
+      `).all() as RepoMapGraph['files'],
+      symbols: this.db.prepare(`
+        SELECT s.id, s.file_id, s.name, s.kind, s.is_exported, s.parent_id
+        FROM symbols s JOIN files f ON f.id = s.file_id
+        ORDER BY f.rel_path, s.start_line, s.end_line, s.qualified_name, s.kind, s.signature, s.ts_name_offset
+      `).all() as RepoMapGraph['symbols'],
+      references: this.db.prepare(`
+        SELECT r.file_id, r.target_symbol_id AS symbol_id
+        FROM symbol_refs r
+        WHERE r.target_symbol_id IS NOT NULL
+        UNION
+        SELECT r.file_id, s.id
+        FROM symbol_refs r
+        JOIN files f ON f.id = r.file_id
+        JOIN symbols s ON s.name = r.symbol_name AND s.is_exported = 1 AND s.parent_id IS NULL
+        WHERE (f.lang NOT IN ('typescript', 'tsx') OR f.ts_exports IS NULL)
+          AND r.scoped_only = 0 AND r.target_symbol_id IS NULL
+          AND s.file_id != r.file_id
+      `).all() as RepoMapGraph['references'],
+    }));
   }
 
   private queryRepoMapEntries(pathPrefix?: string): RepoMapFileEntry[] {
@@ -450,7 +483,7 @@ export class SymbolStore {
              JOIN symbols s ON s.id = fts.rowid
              JOIN files f ON f.id = s.file_id
              WHERE symbols_fts MATCH ? ${scope}
-             ORDER BY s.is_exported DESC, f.rel_path ASC, s.start_line ASC
+             ORDER BY s.is_exported DESC, f.rel_path, s.start_line, s.qualified_name, s.end_line, s.kind, s.signature
              LIMIT ?`,
           )
           .all(`${ftsQuery} OR docstring : (${docstringQuery})`, ...scopeParams, max) as unknown as SymbolSearchHit[];
@@ -468,7 +501,7 @@ export class SymbolStore {
          JOIN files f ON f.id = s.file_id
          WHERE (s.qualified_name LIKE ? ESCAPE '\\' OR s.signature LIKE ? ESCAPE '\\'
             OR s.docstring LIKE ? ESCAPE '\\') ${scope}
-         ORDER BY s.is_exported DESC, f.rel_path ASC, s.start_line ASC
+         ORDER BY s.is_exported DESC, f.rel_path, s.start_line, s.qualified_name, s.end_line, s.kind, s.signature
          LIMIT ?`,
       )
       .all(`%${escaped}%`, `%${escaped}%`, `%${escaped}%`, ...scopeParams, max) as unknown as SymbolSearchHit[];

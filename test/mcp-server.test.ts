@@ -45,6 +45,7 @@ describe('MCP stdio server & CLI proxy E2E', () => {
         '}',
       ].join('\n'),
     );
+    writeFileSync(join(dir, 'src', 'zz-task.ts'), 'export function task() {}\n');
 
     const dbPath = join(dir, '.contextplane', 'index.db');
     const transport = new StdioClientTransport({
@@ -63,6 +64,7 @@ describe('MCP stdio server & CLI proxy E2E', () => {
     const client = new Client({ name: 'cgk-test-client', version: '0.1.0' });
     await client.connect(transport);
     expect(client.getServerVersion()?.name).toBe('contextplane');
+    expect(client.getServerVersion()?.version).toBe('1.3.0');
 
     const toolList = await client.listTools();
     const { tools } = toolList;
@@ -87,6 +89,9 @@ describe('MCP stdio server & CLI proxy E2E', () => {
 
     const schemaTokens = encode(JSON.stringify(toolList)).length;
     expect(schemaTokens).toBeLessThan(900);
+    const mapSchema = tools.find((tool) => tool.name === 'repo_map')!.inputSchema;
+    expect(mapSchema.properties?.focus_files).toMatchObject({ type: 'array', items: { type: 'string' } });
+    expect(mapSchema.required ?? []).not.toContain('focus_files');
 
     expect(await client.listResourceTemplates()).toEqual({
       resourceTemplates: [{
@@ -167,6 +172,11 @@ describe('MCP stdio server & CLI proxy E2E', () => {
     ]);
     expect(notifications[2].progressToken).toBe(notifications[3].progressToken);
     expect(notifications[0].progressToken).not.toBe(notifications[2].progressToken);
+
+    const focusRequest = { name: 'repo_map', arguments: { focus_files: ['src/zz-task.ts'], limit: 1 } };
+    const focused = await client.callTool(focusRequest);
+    expect((focused.content as Array<{ text: string }>)[0].text).toMatch(/^src\/zz-task\.ts/);
+    expect(await client.callTool(focusRequest)).toEqual(focused);
 
     await client.callTool({ name: 'run_compact', arguments: { command: 'node emit.mjs' } });
     const searchMap = await client.callTool({

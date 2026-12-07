@@ -13,7 +13,7 @@ A local-first **MCP server + CLI proxy** for coding agents (**Claude Code**, **O
 | :--- | :--- | :--- |
 | `run_compact` | Execute command, strip ANSI/noise, index raw output in SQLite FTS5, return compact summary (or delta on repeat runs, optionally with inline `query` matches) + `artifact_id` | `command`, `cwd?`, `timeout_ms?`, `delta?`, `query?` |
 | `fetch_chunk` | Retrieve exact output from an artifact by FTS5 query, inclusive line range, or the first 50 lines | `artifact_id`, `query?`, `line_range?`, `context_lines?`, `max_lines?`, `cursor?` |
-| `repo_map` | Compact structural overview of indexed files & exported symbols (ranked by inbound refs) or FTS5 symbol search via `query` | `path?`, `depth?`, `limit?`, `query?`, `root?` |
+| `repo_map` | Compact overview of indexed files and exported symbols ranked with Personalized PageRank, or FTS5 symbol search via `query` | `path?`, `depth?`, `limit?`, `query?`, `root?`, `focus_files?` |
 | `symbol_outline` | Symbols, signatures, and line ranges in source order. Defaults to 80 symbols and supports case-insensitive substring filtering. | `file`, `root?`, `limit?`, `query?` |
 | `read_symbol` | Exact source body of one or more symbols (`symbol` or `symbols[]`), optionally with 1-hop callee signatures (`include_deps`) | `file`, `symbol?`, `symbols?`, `include_deps?`, `cursor?`, `root?` |
 | `find_references` | Indexed call sites and type references | `symbol`, `file?`, `limit?`, `root?` |
@@ -21,6 +21,8 @@ A local-first **MCP server + CLI proxy** for coding agents (**Claude Code**, **O
 Pass the repository-relative declaration `file` to narrow TypeScript and TSX results to that declaration. This resolves lexical bindings, import aliases, and relative re-exports. Dynamic or ambiguous targets are omitted. Omitting `file`, or selecting a declaration file in another language, uses name-only matching. For TypeScript and TSX, `read_symbol(include_deps: true)` uses the same resolved declarations for dependency signatures.
 
 `repo_map` and `read_symbol` return up to 12,000 characters, including omission and continuation notices. For a continued symbol read, repeat the same arguments with the returned `cursor`. If the source changes, start again with a fresh read. A source line larger than one page continues as exact text on the next page.
+
+Pass repo-relative paths in `focus_files` to rank a map around the files relevant to your task. When omitted, ranking starts from indexed Git working-tree changes. If none are indexed, it looks at the last 20 commits. If no seeds match indexed files, every indexed file is an equal starting point.
 
 ---
 
