@@ -1,7 +1,7 @@
 ---
 title: Plan - Feature: Budgeted Artifact Evidence
 ticket: local://CGK:CGK-Plan-Budgeted-Artifact-Evidence-2026-12
-status: planned
+status: in-progress
 priority: 
 state: 
 due: 
@@ -12,6 +12,9 @@ dependsOn:
 blueprint: docs/architecture/CGK-Blueprint-Recursive-Improve-Phase-3-2026-12.md
 devTicketKey: CGK:CGK-Plan-Budgeted-Artifact-Evidence-2026-12
 agent: Codex
+branch: feat/p3-pr4-paginated-artifact-evidence
+worktree: Context-Gatekeeper-MCP
+startedAt: 2026-12-07
 ---
 # Budgeted Artifact Evidence
 
@@ -29,15 +32,15 @@ None
 
 ## Acceptance criteria
 
-- [ ] AC1: Complete response text from `fetch_chunk` (head, range, FTS `query`) and `run_compact(query)` stays within 12,000 UTF-16 code units, including headers and continuations, prioritizing exact match lines over surrounding context.
-- [ ] AC2: MCP `cursor` and CLI `--cursor` resume the same request without gaps or duplicate lines, reconstruct oversized lines exactly, and return an explicit error for evicted artifacts.
-- [ ] AC3: `test/artifact-pagination.test.ts` and `benchmarks/stdio-bench.ts` verify >=40% fewer end-to-end tokens on noisy query/long-line fixtures with all required evidence recovered, `docs/ROADMAP.md` is updated, and `npm run typecheck` + `npm test` + `npm run bench` pass.
+- [x] AC1: Complete response text from `fetch_chunk` (head, range, FTS `query`) and `run_compact(query)` stays within 12,000 UTF-16 code units, including headers and continuations, prioritizing exact match lines over surrounding context. verified: fetch_chunk and run_compact(query) stay within 12,000 UTF-16 code units, prioritizing exact match lines over surrounding context
+- [x] AC2: MCP `cursor` and CLI `--cursor` resume the same request without gaps or duplicate lines, reconstruct oversized lines exactly, and return an explicit error for evicted artifacts. verified: MCP cursor and CLI --cursor resume without gaps/duplicates, reconstruct oversized lines, and reject evicted artifacts
+- [x] AC3: `test/artifact-pagination.test.ts` and `benchmarks/stdio-bench.ts` verify >=40% fewer end-to-end tokens on noisy query/long-line fixtures with all required evidence recovered, `docs/ROADMAP.md` is updated, and `npm run typecheck` + `npm test` + `npm run bench` pass. verified: test/artifact-pagination.test.ts, benchmarks/stdio-bench.ts (97.7% noisy / 41.3% long-line reduction), 13/13 test files, and docs/ROADMAP.md verified
 
 ## Steps
 
-- [ ] Apply shared 12,000-char budget and cursor pagination to `src/tools/fetch-chunk.ts`, `src/tools/run-compact.ts`, `src/tools/response-budget.ts`, and `src/store/artifacts.ts` (AC1, AC2)
-- [ ] Wire MCP `cursor` and CLI `--cursor` in `src/server.ts`, `src/cli.ts`, and `README.md` (AC2)
-- [ ] Add `test/artifact-pagination.test.ts`, update `benchmarks/stdio-bench.ts` + `docs/ROADMAP.md`, and verify `npm run typecheck`, `npm test`, and `npm run bench` (AC3)
+- [x] Apply shared 12,000-char budget and cursor pagination to `src/tools/fetch-chunk.ts`, `src/tools/run-compact.ts`, `src/tools/response-budget.ts`, and `src/store/artifacts.ts` (AC1, AC2)
+- [x] Wire MCP `cursor` and CLI `--cursor` in `src/server.ts`, `src/cli.ts`, and `README.md` (AC2)
+- [x] Add `test/artifact-pagination.test.ts`, update `benchmarks/stdio-bench.ts` + `docs/ROADMAP.md`, and verify `npm run typecheck`, `npm test`, and `npm run bench` (AC3)
 
 ## Risks
 

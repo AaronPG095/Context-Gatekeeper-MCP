@@ -43,14 +43,13 @@ describe('bounded command capture', () => {
     const db = openDatabase(join(directory, 'capture.db'));
     try {
       const store = new ArtifactStore(db);
-      const result = await runCompact(store, { ...fixture(CAPTURE_FIXTURE), query: 'tailstderr' });
+      const result = await runCompact(store, fixture(CAPTURE_FIXTURE));
       expect(result).toMatchObject({ raw_lines: CAPTURE_FIXTURE_LINES, exit_code: 7 });
       expect(result.summary.length).toBeLessThan(9_000);
       expect(result.summary).toContain('error: split ☃ evidence');
       const diagnostic = store.searchLines(result.artifact_id, 'interior diagnostic', { contextLines: 0 });
       expect(diagnostic).toHaveLength(1);
       expect(result.summary).toContain(`L${diagnostic[0].line_no} [stderr]: failure: interior diagnostic`);
-      expect(result.summary).toContain('tailstderr unique evidence');
       const head = [
         ...store.searchLines(result.artifact_id, 'head evidence', { contextLines: 0 }),
         ...store.searchLines(result.artifact_id, 'split evidence', { contextLines: 0 }),
@@ -72,7 +71,7 @@ describe('bounded command capture', () => {
       });
       expect(db.prepare('SELECT line_no FROM artifact_lines_fts WHERE artifact_lines_fts MATCH ?')
         .get('tailstderr')).toEqual({ line_no: CAPTURE_FIXTURE_LINES });
-      expect(result.summary).toContain(`*L${CAPTURE_FIXTURE_LINES}: tailstderr unique evidence`);
+      expect(result.summary).toContain(`L${CAPTURE_FIXTURE_LINES} [stderr]: tailstderr unique evidence`);
       expectCleanStaging();
     } finally {
       db.close();

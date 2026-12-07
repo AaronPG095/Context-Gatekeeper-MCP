@@ -11,11 +11,11 @@ import {
   type RecordToolEventInput,
   TelemetryStore,
 } from './store/telemetry.js';
-import { fetchChunk } from './tools/fetch-chunk.js';
+import { fetchChunk, formatFetchHeader } from './tools/fetch-chunk.js';
 import { findReferences } from './tools/find-references.js';
 import { readSymbolsWithRefresh } from './tools/read-symbol.js';
 import { repoMap } from './tools/repo-map.js';
-import { runCompact } from './tools/run-compact.js';
+import { formatRunHeader, runCompact } from './tools/run-compact.js';
 import { symbolOutline } from './tools/symbol-outline.js';
 
 export interface GatekeeperServerOptions {
@@ -168,7 +168,7 @@ export function createGatekeeperServer(
         query,
       });
       artifactOwners.set(res.artifact_id, ws);
-      const text = `artifact_id=${res.artifact_id} exit=${res.exit_code} rule=${res.rule} lines=${res.raw_lines}->${res.summary_lines}\n${res.summary}`;
+      const text = formatRunHeader(res) + res.summary;
       safeRecord(ws.telemetryStore, {
         tool: 'run_compact',
         target: res.rule,
@@ -193,9 +193,10 @@ export function createGatekeeperServer(
         line_range: z.string().optional(),
         context_lines: z.number().int().min(0).optional(),
         max_lines: z.number().int().positive().optional(),
+        cursor: z.string().optional(),
       },
     },
-    ({ artifact_id, query, line_range, context_lines, max_lines }) => {
+    ({ artifact_id, query, line_range, context_lines, max_lines, cursor }) => {
       const started = Date.now();
       const ws = resolveArtifactWorkspace(artifact_id);
       const res = fetchChunk(ws.artifactStore, {
@@ -204,8 +205,9 @@ export function createGatekeeperServer(
         line_range,
         context_lines,
         max_lines,
+        cursor,
       });
-      const text = `[${res.artifact_id} mode=${res.mode} lines=${res.returned_lines}/${res.total_lines}]\n${res.content}`;
+      const text = formatFetchHeader(res) + res.content;
       safeRecord(ws.telemetryStore, {
         tool: 'fetch_chunk',
         target: res.mode,

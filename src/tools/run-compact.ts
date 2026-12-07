@@ -2,6 +2,7 @@ import { compressOutput, type CompressorRuleName } from '../compress/registry.js
 import { runCommand, type RunCommandResult } from '../compress/runner.js';
 import type { ArtifactRecord, ArtifactStore } from '../store/artifacts.js';
 import { fetchChunk } from './fetch-chunk.js';
+import { RESPONSE_CHAR_BUDGET } from './response-budget.js';
 
 export interface RunCompactInput {
   command: string;
@@ -24,6 +25,11 @@ export interface RunCompactResult {
   summary: string;
   prev_artifact_id?: string;
   is_delta?: boolean;
+  continuation?: string;
+}
+
+export function formatRunHeader(result: Pick<RunCompactResult, 'artifact_id' | 'exit_code' | 'rule' | 'raw_lines' | 'summary_lines'>): string {
+  return `artifact_id=${result.artifact_id} exit=${result.exit_code} rule=${result.rule} lines=${result.raw_lines}->${result.summary_lines}\n`;
 }
 
 const stripLinePrefix = (line: string): string =>
@@ -151,14 +157,30 @@ function saveCompactResult(
     ? computeDeltaSummary(prev, compressed.summary, record.exit_code, record.raw_lines)
     : null;
   let finalSummary = deltaSummary ?? compressed.summary;
+  let continuation: string | undefined;
   if (focusQuery) {
+    const queryLabel = focusQuery.length <= 120 ? ` query=${JSON.stringify(focusQuery)}` : '';
+    const matchesHeader = `[matches${queryLabel}]\n`;
+    const header = formatRunHeader({
+      artifact_id: record.id, exit_code: record.exit_code, rule: compressed.rule,
+      raw_lines: record.raw_lines, summary_lines: RESPONSE_CHAR_BUDGET,
+    });
     const chunk = fetchChunk(store, {
       artifact_id: record.id,
       query: focusQuery,
-      context_lines: input.contextLines ?? 1,
-      limit: 25,
-    });
-    finalSummary = `${finalSummary}\n[matches query="${focusQuery}" (${chunk.returned_lines}/${chunk.total_lines})]\n${chunk.content}`;
+      context_lines: input.contextLines,
+    }, header.length + matchesHeader.length);
+    const evidence = matchesHeader + chunk.content;
+    const remaining = RESPONSE_CHAR_BUDGET - header.length - evidence.length;
+    if (finalSummary.length + 1 <= remaining) {
+      finalSummary += '\n';
+    } else {
+      const notice = '\n... (summary truncated)\n';
+      const end = remaining > notice.length ? finalSummary.lastIndexOf('\n', remaining - notice.length) : -1;
+      finalSummary = end >= 0 ? finalSummary.slice(0, end) + notice : '';
+    }
+    finalSummary += evidence;
+    continuation = chunk.continuation;
   }
   const summaryLines = finalSummary ? finalSummary.split('\n').length : 0;
 
@@ -171,6 +193,7 @@ function saveCompactResult(
     summary_lines: summaryLines,
     rule: compressed.rule,
     summary: finalSummary,
+    ...(continuation ? { continuation } : {}),
     ...(deltaSummary && prev ? { prev_artifact_id: prev.id, is_delta: true } : {}),
   };
 }

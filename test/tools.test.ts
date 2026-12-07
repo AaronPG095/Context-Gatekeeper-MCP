@@ -13,7 +13,7 @@ describe('runCompact + fetchChunk integration', () => {
     }
   });
 
-  it('caps default line ranges by characters and preserves exact lines with an explicit override', () => {
+  it('applies the same character budget with and without a line-count override', () => {
     const db = openDatabase(':memory:');
     dbs.push(db);
     const store = new ArtifactStore(db);
@@ -27,19 +27,18 @@ describe('runCompact + fetchChunk integration', () => {
       summaryText: '',
     });
     const range = { artifact_id: artifact.id, line_range: '1-3' };
-    const capped = fetchChunk(store, range);
-    expect(capped).toMatchObject({ returned_lines: 1, truncated: true });
-    expect(capped.content.length).toBeLessThanOrEqual(8_000);
-    expect(capped.content).toContain(` L1: ${rows[0]}\n`);
-    expect(capped.content).toContain('L2-L3 omitted');
-    expect(fetchChunk(store, { ...range, line_range: '3-3' })).toMatchObject({
-      returned_lines: 0, truncated: true, content: expect.stringContaining('L3-L3 omitted'),
-    });
-    const exact = fetchChunk(store, { ...range, max_lines: 3 });
-    expect(exact.content).toBe(rows.map((text, index) => ` L${index + 1}: ${text}`).join('\n'));
-    expect(exact.truncated).toBeUndefined();
+    for (const max_lines of [undefined, 3]) {
+      const request = { ...range, max_lines };
+      const page = fetchChunk(store, request);
+      expect(page).toMatchObject({ returned_lines: 2, truncated: true });
+      expect(page.content.length).toBeLessThanOrEqual(12_000);
+      expect(page.content).toContain(` L1: ${rows[0]}\n L2: ${rows[1]}\n`);
+      const next = fetchChunk(store, { ...request, cursor: page.continuation });
+      expect(next.content).toBe(` L3: ${rows[2]}`);
+      expect(next.truncated).toBeUndefined();
+    }
     expect(fetchChunk(store, { artifact_id: artifact.id, query: 'needle' }).content).toContain(rows[2]);
-    expect(fetchChunk(store, { artifact_id: artifact.id }).content).toContain(rows[2]);
+    expect(fetchChunk(store, { artifact_id: artifact.id }).continuation).toBeDefined();
   });
 
   it('executes a real command and retrieves exact chunks via query and line_range', async () => {
@@ -104,7 +103,12 @@ describe('runCompact + fetchChunk integration', () => {
     });
     expect(capped.returned_lines).toBe(120);
     expect(capped.truncated).toBe(true);
-    expect(capped.content).toContain('capped at 120 lines, L121-L200 omitted');
+    expect(capped.continuation).toBeDefined();
+    expect(fetchChunk(store, {
+      artifact_id: bigRes.artifact_id,
+      line_range: '1-200',
+      cursor: capped.continuation,
+    })).toMatchObject({ returned_lines: 80, content: expect.stringMatching(/^ L121: row-121\n/) });
 
     const uncapped = fetchChunk(store, {
       artifact_id: bigRes.artifact_id,

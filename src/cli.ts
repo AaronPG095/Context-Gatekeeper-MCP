@@ -32,7 +32,7 @@ function printHelp(): void {
 Usage:
   context-gatekeeper-mcp [--root <dir>] [--db <path>]         Start MCP stdio server
   context-gatekeeper-mcp run <command...>                     Run command & print compact summary
-  context-gatekeeper-mcp fetch <artifact_id> [--query <q>] [--range <a..b>] [--context <n>] [--max-lines <n>]
+  context-gatekeeper-mcp fetch <artifact_id> [--query <q>] [--range <a..b>] [--context <n>] [--max-lines <n>] [--cursor <cursor>]
   context-gatekeeper-mcp stats [--all] [--days <n>] [--rule <name>] [--limit <n>] [--json] [--suggestions] [--prune]
   context-gatekeeper-mcp hook pre-tool-use                    Selective PreToolUse stdin/stdout JSON hook
   context-gatekeeper-mcp hook test <command...>              Preview the PreToolUse hook decision
@@ -183,9 +183,11 @@ async function runCliProxy(
       let lineRange: string | undefined;
       let contextLines: number | undefined;
       let maxLines: number | undefined;
+      let cursor: string | undefined;
 
       for (let i = 1; i < args.length; i += 1) {
         if (args[i] === '--query' && args[i + 1]) query = args[++i];
+        else if (args[i] === '--cursor' && args[i + 1]) cursor = args[++i];
         else if (args[i] === '--range' && args[i + 1]) lineRange = args[++i];
         else if (args[i] === '--context' && args[i + 1]) {
           const parsed = Number(args[++i]);
@@ -203,6 +205,7 @@ async function runCliProxy(
         line_range: lineRange,
         context_lines: contextLines,
         max_lines: maxLines,
+        cursor,
       });
       const text = `${res.content}\n`;
       process.stdout.write(text);
