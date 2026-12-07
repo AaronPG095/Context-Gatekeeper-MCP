@@ -1,7 +1,7 @@
 ---
 title: Plan - Feature: Budgeted Artifact Evidence
 ticket: local://CGK:CGK-Plan-Budgeted-Artifact-Evidence-2026-12
-status: in-progress
+status: shipped
 priority: 
 state: 
 due: 
@@ -20,6 +20,7 @@ reviewVerdict: pass
 reviewSession: b9a5b8b8-22df-4ba2-964e-633ba8e9d2a5
 baseBranch: main
 reviewFingerprint: b2d1a4fa11da6967f81436f47799ac82d6be237048a4a19557b29819e665baa9
+pr: https://github.com/AaronPG095/Context-Gatekeeper-MCP/pull/41
 ---
 # Budgeted Artifact Evidence
 
