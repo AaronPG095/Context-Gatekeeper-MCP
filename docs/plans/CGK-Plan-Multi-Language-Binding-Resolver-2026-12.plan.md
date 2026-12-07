@@ -1,6 +1,6 @@
 ---
 title: Plan - Feature: Multi-Language Declaration Resolution (v1.4)
-status: in-progress
+status: shipped
 agent: Codex
 targetVersion: "1.4"
 ticket: local://CGK:CGK-Plan-Multi-Language-Binding-Resolver-2026-12
@@ -13,6 +13,7 @@ reviewVerdict: pass
 reviewSession: codex-v1.4-reviewer
 baseBranch: main
 reviewFingerprint: 74e92a0aa370299d541d58ac9352050cb0a5a9b5d8e038970f77e620de600d5b
+pr: https://github.com/AaronPG095/ContextPlane/pull/47
 ---
 
 ## Summary
