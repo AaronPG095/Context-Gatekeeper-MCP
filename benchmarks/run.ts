@@ -3,6 +3,7 @@ import { compressOutput } from '../src/compress/registry.js';
 import { getAllBenchmarkFixtures } from './fixtures.js';
 import { MIN_NAV_REDUCTION_PCT, runBudgetedNavBenchmark, runCollisionNavBenchmark, runNavBenchmark } from './nav-bench.js';
 import { runStdioBenchmark } from './stdio-bench.js';
+import { runCaptureBenchmark } from './capture-bench.js';
 
 const MIN_REDUCTION_PCT = 60;
 
@@ -95,6 +96,10 @@ async function main(): Promise<void> {
   allPassed &&= collision.passed;
 
   await runStdioBenchmark();
+
+  const capture = await runCaptureBenchmark();
+  console.log(`64 MiB mixed-stream capture peak Node RSS | ${(capture.bufferedKiB / 1024).toFixed(1)} -> ${(capture.boundedKiB / 1024).toFixed(1)} MiB | ${capture.reductionPct.toFixed(1)}% | ${capture.passed ? 'PASS' : 'FAIL'}`);
+  allPassed &&= capture.passed;
 
   if (!allPassed) {
     process.exit(1);

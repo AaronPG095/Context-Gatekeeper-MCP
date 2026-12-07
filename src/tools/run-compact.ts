@@ -1,5 +1,5 @@
 import { compressOutput, type CompressorRuleName } from '../compress/registry.js';
-import { runCommand } from '../compress/runner.js';
+import { runCommand, type RunCommandResult } from '../compress/runner.js';
 import type { ArtifactRecord, ArtifactStore } from '../store/artifacts.js';
 import { fetchChunk } from './fetch-chunk.js';
 
@@ -108,9 +108,29 @@ export async function runCompact(
     argv: input.argv,
     cwd: input.cwd,
     timeoutMs: input.timeoutMs,
+    boundedCapture: true,
   });
 
-  const compressed = compressOutput(input.command, result.lines, result.exitCode);
+  try {
+    return saveCompactResult(store, input, result);
+  } catch (error) {
+    try {
+      result.capture?.dispose();
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], String(error));
+    }
+    throw error;
+  }
+}
+
+function saveCompactResult(
+  store: ArtifactStore,
+  input: RunCompactInput,
+  result: RunCommandResult,
+): RunCompactResult {
+  const compressed = result.capture
+    ? { rule: 'generic' as const, summary: result.capture.summarize(result.exitCode) }
+    : compressOutput(input.command, result.lines, result.exitCode);
   const focusQuery = input.query?.trim();
   const useDelta = input.delta !== false && !focusQuery;
   const prev = useDelta
@@ -122,7 +142,7 @@ export async function runCompact(
     cwd: result.cwd,
     exitCode: result.exitCode,
     durationMs: result.durationMs,
-    lines: result.lines,
+    ...(result.capture ? { capture: result.capture } : { lines: result.lines }),
     summaryText: compressed.summary,
     rule: compressed.rule,
   });

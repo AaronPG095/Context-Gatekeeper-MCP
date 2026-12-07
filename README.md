@@ -44,6 +44,7 @@ npm run build
 `npm run build` emits runtime code from `src/` into `dist/src/`. `npm run typecheck` also covers benchmarks.
 
 Run `npm run bench` after building to exercise the MCP server over stdio. The gate checks that `tools/list` stays under 900 `o200k_base` tokens, preserves diagnostics and exact evidence, and cuts fixture token counts by at least 60%, including follow-up requests and responses.
+It also checks for at least 40% lower peak Node RSS on a 64 MiB mixed-stream command capture, comparing bounded capture with in-memory buffering in separate processes.
 
 Run `node scripts/smoke-tarball.mjs` after building to pack and install the npm package in a temporary directory. It checks CLI exit codes, the MCP handshake and package version, WASM symbol indexing, and exact output recovery with `fetch_chunk`. Pass an output directory to retain `verified.tgz` and its SHA-256 checksum. The publish workflow checks that checksum and publishes the smoke-tested tarball.
 
@@ -54,6 +55,12 @@ CI checks the build on Linux and Windows with Node 22.5.0 and current Node 22. T
 node --no-warnings dist/src/cli.js run "dotnet build MyApp.sln"
 node --no-warnings dist/src/cli.js fetch art_1a2b3c4d --query CS1002 --context 3
 ```
+
+### Command capture limits
+
+The CLI `run` command and MCP `run_compact` keep up to 1 MiB of normalized output or 8,192 lines in memory, whichever threshold is reached first. Larger captures spill to the OS temporary directory. They return a sampled summary with original line numbers, while `fetch_chunk` can retrieve all stored lines. The artifact becomes available after its lines and search index commit together.
+
+A capture can accept up to **128 MiB of combined stdout and stderr**, **1 MiB per line**, and **1,000,000 lines**. The byte limits apply before ANSI and carriage-return normalization. The total includes newline bytes, and the per-line limit counts bytes between LFs on each stream. Exceeding any limit stops capture, reports an error, and discards the temporary output without publishing a partial artifact.
 
 ---
 
