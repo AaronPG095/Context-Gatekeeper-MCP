@@ -203,3 +203,116 @@ describe('AST snapshot consistency', () => {
     expect(first.searchSymbols('obsolete')).toEqual([]);
   });
 });
+
+describe('SQLite call graph impact', () => {
+  let root: string;
+  let db: ReturnType<typeof openDatabase>;
+  let store: SymbolStore;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'cgk-impact-'));
+    db = openDatabase(':memory:');
+    store = new SymbolStore(db);
+  });
+
+  afterEach(() => {
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  function write(path: string, source: string): void {
+    writeFileSync(join(root, path), source);
+  }
+
+  it('records only bound calls, using source spans for same-line declarations', async () => {
+    write('target.ts', 'export function x() {}');
+    write('caller.ts', [
+      'import { x as alias } from "./target.js";',
+      'export const noop = () => {}, invoke = () => alias();',
+      'export function annotation() { const unused: typeof alias = alias; }',
+      'export function shadow(alias: () => void) { alias(); }',
+    ].join('\n'));
+    await indexWorkspace(store, root);
+
+    expect(db.prepare(`
+      SELECT caller.name AS caller, callee.name AS callee
+      FROM symbol_calls c JOIN symbols caller ON caller.id = c.caller_symbol_id
+      JOIN symbols callee ON callee.id = c.callee_symbol_id
+    `).all()).toEqual([{ caller: 'invoke', callee: 'x' }]);
+  });
+
+  it('returns shortest distances, excludes cycles and scopes tests to two hops', async () => {
+    write('source.ts', [
+      'export function seed() { seed(); direct(); }',
+      'export function direct() { seed(); direct(); }',
+      'export function second() { direct(); }',
+      'export function alsoDirect() { seed(); direct(); }',
+      'export function third() { second(); }',
+    ].join('\n'));
+    write('feature.test.ts', 'import { direct } from "./source"; test("feature", () => { direct(); direct(); });');
+    write('named.spec.ts', 'import { seed } from "./source"; export const exercise = () => seed();');
+    write('too-far.test.ts', 'import { second } from "./source"; test("third hop", () => second());');
+    write('unrelated.test.ts', 'const seed = () => {}; test("unrelated", () => seed());');
+    await indexWorkspace(store, root);
+
+    expect(store.getImpact('./source.ts', 'seed')).toEqual({
+      callers: [
+        { rel_path: 'named.spec.ts', qualified_name: 'exercise', start_line: 1, depth: 1 },
+        { rel_path: 'source.ts', qualified_name: 'direct', start_line: 2, depth: 1 },
+        { rel_path: 'source.ts', qualified_name: 'alsoDirect', start_line: 4, depth: 1 },
+        { rel_path: 'source.ts', qualified_name: 'second', start_line: 3, depth: 2 },
+      ],
+      tests: ['feature.test.ts', 'named.spec.ts'],
+    });
+    expect(store.getImpact('source.ts', 'missing')).toBeUndefined();
+  });
+
+  it('refreshes legacy snapshots and removes and restores cross-file edges as targets change', async () => {
+    const dbPath = join(root, 'index.db');
+    db.close();
+    db = openDatabase(dbPath);
+    store = new SymbolStore(db);
+    write('target.js', 'export default function () {}');
+    write('target.jsx', 'export function leaf() {}');
+    write('caller.js', [
+      'import leaf from "./target.js"; export const wrapper = () => leaf();',
+      'export function shadow(leaf) { leaf(); }',
+      'export const shadowArrow = (leaf) => leaf();',
+    ].join('\n'));
+    const expected = {
+      callers: [{ rel_path: 'caller.js', qualified_name: 'wrapper', start_line: 1, depth: 1 }],
+      tests: [],
+    };
+    await indexWorkspace(store, root);
+    expect(store.getImpact('target.js', 'default')).toEqual(expected);
+
+    db.exec(`
+      UPDATE files SET ast_version = 4;
+      DROP TABLE symbol_calls;
+      DROP INDEX idx_symbol_refs_call;
+      ALTER TABLE symbol_refs DROP COLUMN call_offset;
+    `);
+    db.close();
+    db = openDatabase(dbPath);
+    store = new SymbolStore(db);
+    expect((await indexWorkspace(store, root)).indexed).toBe(3);
+    expect(store.getImpact('target.js', 'default')).toEqual(expected);
+
+    rmSync(join(root, 'target.js'));
+    await indexWorkspace(store, root);
+    expect(db.prepare('SELECT * FROM symbol_calls').all()).toEqual([]);
+    write('target.js', 'export default function () { return 1; }');
+    expect((await indexWorkspace(store, root)).indexed).toBe(1);
+    expect(store.getImpact('target.js', 'default')).toEqual(expected);
+  });
+
+  it('maps Python test functions through resolved imports', async () => {
+    write('jobs.py', 'def run(): pass');
+    write('test_jobs.py', 'from jobs import run as start\ndef test_run(): start()');
+    await indexWorkspace(store, root);
+    expect(store.getImpact('jobs.py', 'run')).toEqual({
+      callers: [{ rel_path: 'test_jobs.py', qualified_name: 'test_run', start_line: 2, depth: 1 }],
+      tests: ['test_jobs.py'],
+    });
+  });
+});

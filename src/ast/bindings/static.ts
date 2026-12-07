@@ -78,7 +78,7 @@ export function collectBindings(lines: string[], refs: SymbolRefInput[], symbols
       entries.push({ names, offset: name.startIndex, exported: symbol.isExported, type, source });
       return true;
     },
-    reference(site: Node, anchor: Node, name: string, target: StaticTarget) {
+    reference(site: Node, anchor: Node, name: string, target: StaticTarget, call: boolean) {
       if (!target.tiers.some((tier) => tier.length)) return;
       const lineNo = anchor.startPosition.row + 1;
       const colNo = anchor.startPosition.column + 1;
@@ -94,6 +94,7 @@ export function collectBindings(lines: string[], refs: SymbolRefInput[], symbols
       }
       ref.bindingTarget = target;
       ref.bindingOffset = site.startIndex;
+      if (call) ref.callOffset = site.startIndex;
     },
   };
 }

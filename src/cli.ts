@@ -46,10 +46,31 @@ Usage:
   contextplane --daemon [--root <dir>] [--db <path>]  Relay MCP stdio to the daemon
   contextplane run <command...>             Run command & print compact summary
   contextplane fetch <artifact_id> [--query <q>] [--range <a..b>] [--context <n>] [--max-lines <n>] [--cursor <cursor>]
+  contextplane [--root <dir>] [--db <path>] impact <file> <symbol>
   contextplane stats [--all] [--days <n>] [--rule <name>] [--limit <n>] [--json] [--suggestions] [--prune]
   contextplane hook pre-tool-use            Selective PreToolUse stdin/stdout JSON hook
   contextplane hook test <command...>       Preview the PreToolUse hook decision
 `);
+}
+
+async function runImpactCli(args: string[], rootDir: string, dbPath?: string): Promise<void> {
+  const [file, symbol] = args;
+  if (args.length !== 2 || !file.trim() || !symbol.trim()) {
+    throw new Error('Usage: contextplane [--root <dir>] [--db <path>] impact <file> <symbol>');
+  }
+  const [{ indexWorkspace }, { getDefaultDbPath, openDatabase }, { SymbolStore }] = await Promise.all([
+    import('./ast/indexer.js'), import('./store/db.js'), import('./store/symbols.js'),
+  ]);
+  const db = openDatabase(dbPath ?? getDefaultDbPath(rootDir));
+  try {
+    const store = new SymbolStore(db);
+    await indexWorkspace(store, rootDir);
+    const impact = store.getImpact(file, symbol);
+    if (!impact) throw new Error(`Symbol "${symbol}" was not found or is ambiguous in "${file}".`);
+    console.log(JSON.stringify(impact, null, 2));
+  } finally {
+    db.close();
+  }
 }
 
 async function runStatsCli(
@@ -255,6 +276,11 @@ async function main(): Promise<void> {
 
   if (sub === 'stats') {
     await runStatsCli(rest.slice(1), rootDir, dbPath);
+    return;
+  }
+
+  if (sub === 'impact') {
+    await runImpactCli(rest.slice(1), rootDir, dbPath);
     return;
   }
 

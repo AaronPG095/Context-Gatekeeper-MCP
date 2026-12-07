@@ -176,7 +176,7 @@ export const rustBindingResolver = staticResolver('rust', (root, lines, refs, sy
         for (const entry of wildcards.get(owner) ?? []) globs.push({ ...entry, names: [...entry.names, ...parts] });
       }
     }
-    collector.reference(site, field(site, 'name') ?? site, parts.at(-1)!, { tiers: [[lookup], globs], space: typeOnly ? 'type' : undefined });
+    collector.reference(site, field(site, 'name') ?? site, parts.at(-1)!, { tiers: [[lookup], globs], space: typeOnly ? 'type' : undefined }, !typeOnly);
   }
   return { entries: collector.entries, externalModules };
 }, (files) => {

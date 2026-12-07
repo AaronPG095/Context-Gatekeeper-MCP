@@ -123,10 +123,20 @@ CREATE TABLE IF NOT EXISTS symbol_refs (
   scoped_only INTEGER NOT NULL DEFAULT 0,
   ts_binding TEXT,
   ts_offset INTEGER,
+  call_offset INTEGER,
   target_symbol_id INTEGER REFERENCES symbols(id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_symbol_refs_name ON symbol_refs(symbol_name);
+
+CREATE TABLE IF NOT EXISTS symbol_calls (
+  ref_id INTEGER PRIMARY KEY REFERENCES symbol_refs(id) ON DELETE CASCADE,
+  caller_symbol_id INTEGER REFERENCES symbols(id) ON DELETE CASCADE,
+  callee_symbol_id INTEGER NOT NULL REFERENCES symbols(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_symbol_calls_caller ON symbol_calls(caller_symbol_id);
+CREATE INDEX IF NOT EXISTS idx_symbol_calls_callee ON symbol_calls(callee_symbol_id, caller_symbol_id);
 
 CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
@@ -290,9 +300,13 @@ export function openDatabase(dbPath: string = getDefaultDbPath()): DatabaseSync 
         ALTER TABLE symbol_refs ADD COLUMN target_symbol_id INTEGER REFERENCES symbols(id) ON DELETE SET NULL;
       `);
     }
+    if (!hasColumn('symbol_refs', 'call_offset')) {
+      db.exec('ALTER TABLE symbol_refs ADD COLUMN call_offset INTEGER;');
+    }
     db.exec(`
       CREATE INDEX IF NOT EXISTS idx_symbol_refs_target ON symbol_refs(target_symbol_id);
       CREATE INDEX IF NOT EXISTS idx_symbol_refs_file_line ON symbol_refs(file_id, line_no);
+      CREATE INDEX IF NOT EXISTS idx_symbol_refs_call ON symbol_refs(call_offset) WHERE call_offset IS NOT NULL;
     `);
     const rebuild = !hasColumn('symbols_fts', 'docstring');
     if (rebuild) {

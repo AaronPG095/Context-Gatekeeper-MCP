@@ -78,7 +78,7 @@ export const goBindingResolver = staticResolver('go', (root, lines, refs, symbol
         [{ source: '', names: [head] }],
       ];
     const anchor = field(site, 'field') ?? field(site, 'name') ?? site;
-    collector.reference(site, anchor, member ?? head, { tiers, space: typeOnly ? 'type' : undefined });
+    collector.reference(site, anchor, member ?? head, { tiers, space: typeOnly ? 'type' : undefined }, !typeOnly);
   }
   return { entries: collector.entries, packageName };
 }, (files) => {

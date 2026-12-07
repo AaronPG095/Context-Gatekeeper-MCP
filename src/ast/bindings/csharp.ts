@@ -154,7 +154,7 @@ export const csharpBindingResolver = staticResolver('csharp', (root, lines, refs
       [{ source: typeOnly ? 'global-type' : 'global-call', names: parts }],
       [lookup(parts)],
     ];
-    collector.reference(site, site, parts.at(-1)!, { tiers, space: typeOnly ? 'type' : 'value' });
+    collector.reference(site, site, parts.at(-1)!, { tiers, space: typeOnly ? 'type' : 'value' }, !typeOnly);
   }
   return { entries: collector.entries, globalUsings };
 }, (files) => {

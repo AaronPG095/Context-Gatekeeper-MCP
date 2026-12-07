@@ -116,6 +116,7 @@ function* patternNames(node: Node | null): Generator<Node> {
     case 'object_pattern':
     case 'array_pattern':
     case 'rest_pattern':
+    case 'formal_parameters':
       for (const child of node.namedChildren) yield* patternNames(child);
   }
 }
@@ -216,11 +217,13 @@ function collectExports(root: Node, bindings: Scope): TypeScriptExports {
   return { named, stars, imports: extractModuleImports(root) };
 }
 
-function referenceSite(node: Node): { site: Node; space: Space } | undefined {
+function referenceSite(node: Node): { site: Node; space: Space; call?: boolean } | undefined {
   let site: Node | null;
   switch (node.type) {
-    case 'call_expression': site = field(node, 'function'); break;
-    case 'new_expression': site = field(node, 'constructor'); break;
+    case 'call_expression':
+    case 'new_expression':
+      site = field(node, node.type === 'call_expression' ? 'function' : 'constructor');
+      return site ? { site, space: 'value', call: true } : undefined;
     case 'jsx_opening_element':
     case 'jsx_self_closing_element':
       site = field(node, 'name');
@@ -266,7 +269,7 @@ function resolveSite(site: Node, space: Space, bindings: Scope) {
 /** Match static call, constructor, JSX and type sites to lexical bindings before deleting the AST. */
 export function extractTypeScriptBindings(root: Node, lines: string[], refs: SymbolRefInput[]): TypeScriptExports {
   const moduleScope = scope(undefined, true);
-  const pending: Array<{ site: Node; space: Space; bindings: Scope }> = [];
+  const pending: Array<{ site: Node; space: Space; call?: boolean; bindings: Scope }> = [];
   const visit = (node: Node, outer: Scope) => {
     const name = field(node, 'name');
     const spaces = declarationSpaces(node);
@@ -292,8 +295,9 @@ export function extractTypeScriptBindings(root: Node, lines: string[], refs: Sym
       }
     }
     if (node.type === 'required_parameter' || node.type === 'optional_parameter' || node.type === 'catch_clause' ||
-        node.type === 'arrow_function') {
-      for (const local of patternNames(field(node, 'pattern') ?? field(node, 'parameter'))) {
+        node.type === 'arrow_function' || node.type === 'formal_parameters') {
+      const parameter = node.type === 'formal_parameters' ? node : field(node, 'pattern') ?? field(node, 'parameter');
+      for (const local of patternNames(parameter)) {
         declare(bindings, 'value', local, null);
       }
     }
@@ -327,7 +331,7 @@ export function extractTypeScriptBindings(root: Node, lines: string[], refs: Sym
 
   const keyOf = (name: string, line: number, col: number) => JSON.stringify([name, line, col]);
   const bySite = new Map(refs.map((ref) => [keyOf(ref.symbolName, ref.lineNo, ref.colNo), ref]));
-  for (const { site, space, bindings } of pending) {
+  for (const { site, space, call, bindings } of pending) {
     const reference = resolveSite(site, space, bindings);
     if (!reference || reference.resolved === null) continue;
     const lineNo = site.startPosition.row + 1;
@@ -344,6 +348,7 @@ export function extractTypeScriptBindings(root: Node, lines: string[], refs: Sym
     }
     ref.bindingTarget = reference.resolved;
     ref.bindingOffset = site.startIndex;
+    if (call) ref.callOffset = site.startIndex;
   }
   return collectExports(root, moduleScope);
 }
@@ -364,12 +369,14 @@ export function createRelativeModuleResolver(typedPaths: ReadonlySet<string>, in
     const path = posix.join(posix.dirname(from), source);
     if (preferExact && indexedPaths.has(path)) return [path];
     const extension = posix.extname(path);
-    if (extension === '.mjs') return [path.slice(0, -4) + '.mts', path].filter((p) => indexedPaths.has(p));
-    if (extension === '.cjs') return [path.slice(0, -4) + '.cts', path].filter((p) => indexedPaths.has(p));
+    if (extension === '.mjs' || extension === '.cjs') {
+      const source = path.slice(0, -4) + (extension === '.mjs' ? '.mts' : '.cts');
+      return [source, path].filter((p) => indexedPaths.has(p));
+    }
     const files = (base: string) => ['.ts', '.tsx', '.d.ts', '.js', '.jsx']
       .map((ext) => base + ext).filter((p) => indexedPaths.has(p));
     if (extension === '.js' || extension === '.jsx') {
-      return [...files(path.slice(0, -extension.length)).filter((p) => typedPaths.has(p)),
+      return [...files(path.slice(0, -extension.length)).filter((p) => /\.tsx?$/.test(p) && typedPaths.has(p)),
         ...[path].filter((p) => indexedPaths.has(p))];
     }
     if (indexedPaths.has(path)) return [path];

@@ -103,7 +103,7 @@ function readPackageVersion(): string {
       // Try the next package location if this one cannot be read or parsed.
     }
   }
-  return '1.4.0';
+  return '1.5.0';
 }
 
 /**
