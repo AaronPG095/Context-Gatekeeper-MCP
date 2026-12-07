@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
+import type { OutputLine } from './artifacts.js';
 
 export const DEFAULT_DB_REL_PATH = join('.context-gatekeeper', 'index.db');
 
@@ -174,6 +175,37 @@ CREATE TRIGGER IF NOT EXISTS symbols_ad AFTER DELETE ON symbols BEGIN
 END;
 `;
 
+/** Multi-row inserts also batch the FTS5 writes performed by artifact_lines_ai. */
+export function insertArtifactLines(db: DatabaseSync, artifactId: string, lines: Iterable<OutputLine>): void {
+  const maxRows = 128;
+  const maxChars = 256 * 1024;
+  let batchStatement: StatementSync | undefined;
+  let values: SQLInputValue[] = [];
+  let chars = 0;
+  let lineNo = 0;
+
+  const flush = () => {
+    const rows = values.length / 4;
+    if (!rows) return;
+    const prepare = () => db.prepare(
+      `INSERT INTO artifact_lines (artifact_id, line_no, stream, text)
+       VALUES ${Array<string>(rows).fill('(?, ?, ?, ?)').join(', ')}`,
+    );
+    const statement = rows === maxRows ? (batchStatement ??= prepare()) : prepare();
+    statement.run(...values);
+    values = [];
+    chars = 0;
+  };
+
+  for (const line of lines) {
+    if (chars + line.text.length > maxChars) flush();
+    values.push(artifactId, ++lineNo, line.stream, line.text);
+    chars += line.text.length;
+    if (values.length === maxRows * 4) flush();
+  }
+  flush();
+}
+
 /**
  * Opens (and initializes if needed) the Context Gatekeeper SQLite database
  * using Node's built-in `node:sqlite` (`DatabaseSync`) with FTS5 enabled.
@@ -186,7 +218,14 @@ export function withTransaction<T>(db: DatabaseSync, mode: 'read' | 'write', run
     db.exec(isWrite ? 'COMMIT' : 'RELEASE ast_read');
     return result;
   } catch (error) {
-    db.exec(isWrite ? 'ROLLBACK' : 'ROLLBACK TO ast_read; RELEASE ast_read');
+    // SQLite can already have rolled back after an I/O error or RAISE(ROLLBACK).
+    if (db.isTransaction !== false) {
+      try {
+        db.exec(isWrite ? 'ROLLBACK' : 'ROLLBACK TO ast_read; RELEASE ast_read');
+      } catch (rollbackError) {
+        throw new AggregateError([error, rollbackError], String(error));
+      }
+    }
     throw error;
   }
 }

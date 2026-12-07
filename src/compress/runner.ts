@@ -1,6 +1,9 @@
-import { spawn, type SpawnOptionsWithStdioTuple } from 'node:child_process';
+import { spawn, type ChildProcess, type SpawnOptionsWithStdioTuple } from 'node:child_process';
 import { createRequire } from 'node:module';
-import type { OutputLine, OutputStream } from '../store/artifacts.js';
+import type { OutputLine } from '../store/artifacts.js';
+import { CommandCapture } from './capture.js';
+
+export { stripAnsi } from './capture.js';
 
 const spawnWithArgv: typeof spawn = createRequire(import.meta.url)('cross-spawn');
 
@@ -8,6 +11,7 @@ export interface RunCommandOptions {
   argv?: readonly string[];
   cwd?: string;
   timeoutMs?: number;
+  boundedCapture?: boolean;
 }
 
 export interface RunCommandResult {
@@ -16,26 +20,8 @@ export interface RunCommandResult {
   exitCode: number;
   durationMs: number;
   lines: OutputLine[];
-}
-
-// Matches ANSI CSI, OSC, and 2-byte ESC sequences.
-const ANSI_REGEX =
-  // eslint-disable-next-line no-control-regex
-  /[\u001b\u009b](?:\[[0-9;?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[@-Z\\-_])/g;
-
-/**
- * Strips ANSI escape sequences, normalizes CRLF to LF, and resolves `\r`
- * carriage-return progress-bar overwrites to the final segment per line.
- */
-export function stripAnsi(input: string): string {
-  const noAnsi = input.replace(ANSI_REGEX, '').replace(/\r\n/g, '\n');
-  const rawLines = noAnsi.split('\n');
-  const normalized = rawLines.map((line) => {
-    if (!line.includes('\r')) return line;
-    const parts = line.split('\r');
-    return parts[parts.length - 1] ?? '';
-  });
-  return normalized.join('\n');
+  /** Present for spilled output. The caller must dispose it after ingestion. */
+  capture?: CommandCapture;
 }
 
 /**
@@ -69,83 +55,93 @@ export async function runCommand(
       ? spawnWithArgv(executable, nativeArgs, spawnOptions)
       : spawn(shell, args, spawnOptions);
 
-    const lines: OutputLine[] = [];
-    const remainders: Record<OutputStream, string> = { stdout: '', stderr: '' };
+    const capture = new CommandCapture(options.boundedCapture === true);
     let timedOut = false;
-
-    const pushChunk = (stream: OutputStream, raw: string) => {
-      const combined = remainders[stream] + raw;
-      const lastNl = combined.lastIndexOf('\n');
-      if (lastNl === -1) {
-        remainders[stream] = combined;
-        return;
-      }
-      const complete = combined.slice(0, lastNl);
-      remainders[stream] = combined.slice(lastNl + 1);
-      const cleaned = stripAnsi(complete);
-      for (const part of cleaned.split('\n')) {
-        lines.push({ stream, text: part });
-      }
-    };
-
-    child.stdout.on('data', (chunk: Buffer) => pushChunk('stdout', chunk.toString('utf8')));
-    child.stderr.on('data', (chunk: Buffer) => pushChunk('stderr', chunk.toString('utf8')));
+    let settled = false;
+    let closed = false;
 
     const timer =
       timeoutMs > 0
         ? setTimeout(() => {
             timedOut = true;
-            killTree(child.pid);
+            killTree(child);
           }, timeoutMs)
         : undefined;
 
-    child.on('error', (err) => {
+    const fail = (error: unknown) => {
+      if (settled) return;
+      settled = true;
       if (timer) clearTimeout(timer);
-      if (useArgv && (err as NodeJS.ErrnoException).code === 'ENOENT') {
-        resolve(runCommand(shellCommand, { cwd, timeoutMs }).then((result) => ({ ...result, command })));
-      } else {
-        reject(err);
+      child.stdout.destroy();
+      child.stderr.destroy();
+      if (!closed) killTree(child);
+      let failure = error;
+      try {
+        capture.dispose();
+      } catch (cleanupError) {
+        failure = new AggregateError([error, cleanupError], String(error));
       }
+      if (closed) reject(failure);
+      else child.once('close', () => reject(failure));
+    };
+
+    for (const stream of ['stdout', 'stderr'] as const) {
+      child[stream].on('data', (chunk: Buffer) => {
+        try {
+          capture.push(stream, chunk);
+        } catch (error) {
+          fail(error);
+        }
+      });
+      child[stream].on('error', fail);
+    }
+
+    child.on('error', (err: NodeJS.ErrnoException) => {
+      if (settled) return;
+      if (useArgv && err.code === 'ENOENT') {
+        settled = true;
+        if (timer) clearTimeout(timer);
+        resolve(runCommand(shellCommand, { ...options, argv: undefined }).then((result) => ({ ...result, command })));
+        return;
+      }
+      fail(err);
     });
 
     child.on('close', (code) => {
+      closed = true;
+      if (settled) return;
       if (timer) clearTimeout(timer);
-      for (const stream of ['stdout', 'stderr'] as const) {
-        if (remainders[stream].length > 0) {
-          for (const part of stripAnsi(remainders[stream]).split('\n')) {
-            lines.push({ stream, text: part });
-          }
-        }
+      try {
+        capture.finish(timedOut ? timeoutMs : undefined);
+      } catch (error) {
+        fail(error);
+        return;
       }
-      if (timedOut) {
-        lines.push({
-          stream: 'stderr',
-          text: `[context-gatekeeper] Command timed out after ${timeoutMs}ms`,
-        });
-      }
+      settled = true;
       resolve({
         command,
         cwd,
         exitCode: timedOut ? 124 : (code ?? 1),
         durationMs: Date.now() - startedAt,
-        lines,
+        lines: capture.lines,
+        ...(capture.spilled ? { capture } : {}),
       });
     });
   });
 }
 
-function killTree(pid: number | undefined): void {
-  if (!pid) return;
+function killTree(child: ChildProcess): void {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
   if (process.platform === 'win32') {
-    spawn('taskkill', ['/pid', String(pid), '/T', '/F'], {
+    const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
       windowsHide: true,
       stdio: 'ignore',
     });
-  } else {
-    try {
-      process.kill(pid, 'SIGKILL');
-    } catch {
-      // Process already exited.
-    }
+    killer.on('error', () => child.kill('SIGKILL'));
+    killer.on('exit', (code) => {
+      if (code !== 0) child.kill('SIGKILL');
+    });
+    return;
   }
+  child.kill('SIGKILL');
 }

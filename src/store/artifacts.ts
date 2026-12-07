@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import type { CommandCapture } from '../compress/capture.js';
+import { insertArtifactLines, withTransaction } from './db.js';
 
 export type OutputStream = 'stdout' | 'stderr';
 
@@ -29,15 +31,22 @@ export interface ArtifactLineRow {
   isMatch?: boolean;
 }
 
-export interface SaveArtifactInput {
+interface ArtifactMetadata {
   command: string;
   cwd: string;
   exitCode: number;
   durationMs: number;
-  lines: OutputLine[];
   summaryText: string;
   rule?: string;
   maxArtifacts?: number;
+}
+
+export interface SaveArtifactInput extends ArtifactMetadata {
+  lines: OutputLine[];
+}
+
+interface SaveCapturedArtifactInput extends ArtifactMetadata {
+  capture: CommandCapture;
 }
 
 export interface SearchLinesOptions {
@@ -66,14 +75,22 @@ export function buildSafeFtsQuery(rawQuery: string, prefix = false): string {
 export class ArtifactStore {
   constructor(private readonly db: DatabaseSync) {}
 
-  saveArtifact(input: SaveArtifactInput): ArtifactRecord {
+  saveArtifact(input: SaveArtifactInput | SaveCapturedArtifactInput): ArtifactRecord {
     const id = `art_${randomBytes(4).toString('hex')}`;
     const createdAt = Date.now();
-    const rawBytes = input.lines.reduce(
-      (sum, line) => sum + Buffer.byteLength(line.text, 'utf8') + 1,
-      0,
-    );
-    const rawChars = input.lines.reduce((sum, line) => sum + line.text.length + 1, 0);
+    const { rawBytes, rawChars, lineCount, lines } = 'lines' in input
+      ? {
+          rawBytes: input.lines.reduce((sum, line) => sum + Buffer.byteLength(line.text, 'utf8') + 1, 0),
+          rawChars: input.lines.reduce((sum, line) => sum + line.text.length + 1, 0),
+          lineCount: input.lines.length,
+          lines: input.lines,
+        }
+      : {
+          rawBytes: input.capture.rawBytes,
+          rawChars: input.capture.rawChars,
+          lineCount: input.capture.lineCount,
+          lines: input.capture.readLines(),
+        };
     const summaryBytes = Buffer.byteLength(input.summaryText, 'utf8');
     const maxArtifacts = input.maxArtifacts ?? 200;
 
@@ -83,13 +100,7 @@ export class ArtifactStore {
         raw_bytes, raw_chars, raw_lines, summary_bytes, summary_text, rule, created_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    const insertLine = this.db.prepare(`
-      INSERT INTO artifact_lines (artifact_id, line_no, stream, text)
-      VALUES (?, ?, ?, ?)
-    `);
-
-    this.db.exec('BEGIN');
-    try {
+    withTransaction(this.db, 'write', () => {
       insertArtifact.run(
         id,
         input.command,
@@ -98,26 +109,20 @@ export class ArtifactStore {
         Math.round(input.durationMs),
         rawBytes,
         rawChars,
-        input.lines.length,
+        lineCount,
         summaryBytes,
         input.summaryText,
         input.rule ?? null,
         createdAt,
       );
 
-      for (let i = 0; i < input.lines.length; i += 1) {
-        const line = input.lines[i];
-        insertLine.run(id, i + 1, line.stream, line.text);
-      }
+      insertArtifactLines(this.db, id, lines);
+      if ('capture' in input) input.capture.dispose();
 
       if (maxArtifacts > 0) {
         this.evictOldest(maxArtifacts);
       }
-      this.db.exec('COMMIT');
-    } catch (err) {
-      this.db.exec('ROLLBACK');
-      throw err;
-    }
+    });
 
     return {
       id,
@@ -127,7 +132,7 @@ export class ArtifactStore {
       duration_ms: Math.round(input.durationMs),
       raw_bytes: rawBytes,
       raw_chars: rawChars,
-      raw_lines: input.lines.length,
+      raw_lines: lineCount,
       summary_bytes: summaryBytes,
       summary_text: input.summaryText,
       created_at: createdAt,
