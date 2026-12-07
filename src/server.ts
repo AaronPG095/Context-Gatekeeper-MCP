@@ -320,18 +320,19 @@ export function createGatekeeperServer(
   server.registerTool(
     'find_references',
     {
-      description: 'Find indexed call sites and type references for symbol.',
+      description: 'Find call sites and type references. Pass the declaration file for TS/TSX binding resolution.',
       inputSchema: {
         symbol: z.string(),
+        file: z.string().optional(),
         limit: z.number().int().positive().optional(),
         root: z.string().optional(),
       },
     },
-    async ({ symbol, limit, root }) => {
+    async ({ symbol, file, limit, root }) => {
       const started = Date.now();
       const ws = getWorkspace(root);
       await ws.index.ensureIndexed();
-      const res = findReferences(ws.symbolStore, { symbol, limit });
+      const res = findReferences(ws.symbolStore, { symbol, file, limit });
       safeRecord(ws.telemetryStore, {
         tool: 'find_references',
         target: symbol,

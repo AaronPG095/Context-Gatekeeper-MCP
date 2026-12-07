@@ -89,7 +89,8 @@ CREATE TABLE IF NOT EXISTS files (
   mtime_ms INTEGER NOT NULL,
   line_count INTEGER NOT NULL,
   indexed_at INTEGER NOT NULL,
-  ast_version INTEGER NOT NULL DEFAULT 0
+  ast_version INTEGER NOT NULL DEFAULT 0,
+  ts_exports TEXT
 );
 
 CREATE TABLE IF NOT EXISTS symbols (
@@ -103,7 +104,10 @@ CREATE TABLE IF NOT EXISTS symbols (
   is_exported INTEGER NOT NULL,
   start_line INTEGER NOT NULL,
   end_line INTEGER NOT NULL,
-  parent_id INTEGER REFERENCES symbols(id) ON DELETE CASCADE
+  parent_id INTEGER REFERENCES symbols(id) ON DELETE CASCADE,
+  ts_name_offset INTEGER,
+  ts_start_offset INTEGER,
+  ts_end_offset INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS idx_symbols_file_line ON symbols(file_id, start_line);
@@ -115,7 +119,11 @@ CREATE TABLE IF NOT EXISTS symbol_refs (
   symbol_name TEXT NOT NULL,
   line_no INTEGER NOT NULL,
   col_no INTEGER NOT NULL,
-  snippet TEXT NOT NULL
+  snippet TEXT NOT NULL,
+  scoped_only INTEGER NOT NULL DEFAULT 0,
+  ts_binding TEXT,
+  ts_offset INTEGER,
+  target_symbol_id INTEGER REFERENCES symbols(id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_symbol_refs_name ON symbol_refs(symbol_name);
@@ -226,6 +234,28 @@ export function openDatabase(dbPath: string = getDefaultDbPath()): DatabaseSync 
     if (!hasColumn('symbols', 'docstring')) {
       db.exec("ALTER TABLE symbols ADD COLUMN docstring TEXT NOT NULL DEFAULT '';");
     }
+    if (!hasColumn('files', 'ts_exports')) {
+      db.exec('ALTER TABLE files ADD COLUMN ts_exports TEXT;');
+    }
+    if (!hasColumn('symbols', 'ts_name_offset')) {
+      db.exec(`
+        ALTER TABLE symbols ADD COLUMN ts_name_offset INTEGER;
+        ALTER TABLE symbols ADD COLUMN ts_start_offset INTEGER;
+        ALTER TABLE symbols ADD COLUMN ts_end_offset INTEGER;
+      `);
+    }
+    if (!hasColumn('symbol_refs', 'ts_binding')) {
+      db.exec(`
+        ALTER TABLE symbol_refs ADD COLUMN scoped_only INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE symbol_refs ADD COLUMN ts_binding TEXT;
+        ALTER TABLE symbol_refs ADD COLUMN ts_offset INTEGER;
+        ALTER TABLE symbol_refs ADD COLUMN target_symbol_id INTEGER REFERENCES symbols(id) ON DELETE SET NULL;
+      `);
+    }
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_symbol_refs_target ON symbol_refs(target_symbol_id);
+      CREATE INDEX IF NOT EXISTS idx_symbol_refs_file_line ON symbol_refs(file_id, line_no);
+    `);
     const rebuild = !hasColumn('symbols_fts', 'docstring');
     if (rebuild) {
       db.exec(`

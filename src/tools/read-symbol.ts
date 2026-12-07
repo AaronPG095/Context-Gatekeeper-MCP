@@ -68,8 +68,12 @@ export function readSymbol(
     rootDir: input.rootDir,
     file: input.file,
     symbols: [input.symbol],
+    includeDeps: input.includeDeps,
     cursor: input.cursor,
   });
+  if (input.includeDeps) {
+    return { ...batch.items[0], content: batch.content, ...(batch.continuation && { continuation: batch.continuation }) };
+  }
   return batch.continuation
     ? { ...batch.items[0], continuation: batch.continuation }
     : batch.items[0];
@@ -175,13 +179,13 @@ function readIndexedSymbols(store: SymbolStore, input: ReadSymbolsInput): ReadSy
 
   const dependencyRanges: Array<{ hit: SymbolSearchHit; start: number; end: number }> = [];
   if (input.includeDeps) {
-    const selfNames = new Set(found.flatMap((s) => [s.name, s.qualified_name]));
+    const ownDeclarations = new Set(found.map((s) => JSON.stringify([file, s.qualified_name, s.start_line])));
     const depMap = new Map<string, SymbolSearchHit>();
     for (const sym of found) {
-      const hits = store.getOneHopDependencies(file, sym.start_line, sym.end_line);
+      const hits = store.getOneHopDependencies(file, sym.start_line, sym.end_line, 15, sym);
       for (const hit of hits) {
-        if (hit.rel_path === file && selfNames.has(hit.qualified_name)) continue;
-        const key = `${hit.rel_path}:${hit.qualified_name}`;
+        const key = JSON.stringify([hit.rel_path, hit.qualified_name, hit.start_line]);
+        if (ownDeclarations.has(key)) continue;
         if (!depMap.has(key)) depMap.set(key, hit);
       }
     }

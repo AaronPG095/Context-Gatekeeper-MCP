@@ -167,6 +167,7 @@ async function refreshIndex(
         lineCount: extracted.lineCount,
         symbols: extracted.symbols,
         refs: extracted.refs,
+        tsExports: extracted.tsExports,
       });
     }
   } finally {

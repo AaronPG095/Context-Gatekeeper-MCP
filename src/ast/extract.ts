@@ -1,11 +1,13 @@
 import type Parser from 'web-tree-sitter';
 import type { SymbolInput, SymbolRefInput } from '../store/symbols.js';
 import type { SupportedLang } from './parser.js';
+import { defaultExportKind, extractTypeScriptBindings, isTypeScript, type TypeScriptExports } from './typescript-bindings.js';
 
 export interface ExtractedFileAst {
   symbols: SymbolInput[];
   refs: SymbolRefInput[];
   lineCount: number;
+  tsExports?: TypeScriptExports;
 }
 
 type SyntaxNode = Parser.SyntaxNode;
@@ -97,13 +99,14 @@ export function extractFileAst(
     } else if (lang === 'go' || lang === 'rust') {
       walkGoOrRust(tree.rootNode, lang, lines, undefined, symbols, addRef);
     } else {
-      walkTypeScript(tree.rootNode, lines, undefined, false, symbols, addRef);
+      walkTypeScript(tree.rootNode, lines, undefined, false, symbols, addRef, isTypeScript(lang));
     }
 
     return {
       symbols,
       refs,
       lineCount: lines.length,
+      tsExports: isTypeScript(lang) ? extractTypeScriptBindings(tree.rootNode, lines, refs) : undefined,
     };
   } finally {
     tree.delete();
@@ -227,28 +230,43 @@ function walkTypeScript(
   parentExported: boolean,
   symbols: SymbolInput[],
   addRef: (name: string | undefined, node: SyntaxNode) => void,
+  trackDeclarations: boolean,
 ): void {
   const t = node.type;
 
   if (t === 'export_statement') {
     for (const child of node.namedChildren) {
-      walkTypeScript(child, lines, parentQualified, true, symbols, addRef);
+      walkTypeScript(child, lines, parentQualified, true, symbols, addRef, trackDeclarations);
     }
     return;
   }
 
+  if (trackDeclarations && t === 'ambient_declaration' && node.firstNamedChild) {
+    walkTypeScript(node.firstNamedChild, lines, parentQualified, parentExported, symbols, addRef, trackDeclarations);
+    return;
+  }
+
+  const defaultKind = trackDeclarations && node.parent?.type === 'export_statement' &&
+    node.parent.childForFieldName('value')?.equals(node) &&
+    node.parent.children.some((child) => child.type === 'default') ? defaultExportKind(t) : undefined;
+
   if (
+    defaultKind ||
     t === 'function_declaration' ||
+    (trackDeclarations && (t === 'generator_function_declaration' ||
+      t === 'function_signature' && node.parent?.type === 'ambient_declaration')) ||
     t === 'class_declaration' ||
     t === 'abstract_class_declaration' ||
     t === 'interface_declaration' ||
     t === 'type_alias_declaration' ||
     t === 'enum_declaration'
   ) {
-    const name = getFieldText(node, 'name');
-    if (name) {
-      const kind = t
+    const nameNode = defaultKind ? node : node.childForFieldName('name');
+    if (nameNode) {
+      const name = defaultKind ? 'default' : nameNode.text;
+      const kind = defaultKind ?? t
         .replace('abstract_class_declaration', 'class')
+        .replace(/^(?:generator_function_declaration|function_signature)$/, 'function')
         .replace('_declaration', '')
         .replace('type_alias', 'type');
       const qualifiedName = parentQualified ? `${parentQualified}.${name}` : name;
@@ -262,11 +280,12 @@ function walkTypeScript(
         startLine: node.startPosition.row + 1,
         endLine: node.endPosition.row + 1,
         parentQualifiedName: parentQualified,
+        ...(trackDeclarations && { tsDeclaration: declarationSpan(node, nameNode) }),
       });
 
       const body = node.childForFieldName('body');
       if (body) {
-        walkTypeScript(body, lines, qualifiedName, false, symbols, addRef);
+        walkTypeScript(body, lines, qualifiedName, false, symbols, addRef, trackDeclarations);
       }
       // Also collect type references on heritage/params outside body.
       for (const child of node.namedChildren) {
@@ -279,8 +298,9 @@ function walkTypeScript(
   }
 
   if (t === 'method_definition' || t === 'method_signature') {
-    const name = getFieldText(node, 'name');
-    if (name) {
+    const nameNode = node.childForFieldName('name');
+    if (nameNode) {
+      const name = nameNode.text;
       const qualifiedName = parentQualified ? `${parentQualified}.${name}` : name;
       symbols.push({
         name,
@@ -292,6 +312,7 @@ function walkTypeScript(
         startLine: node.startPosition.row + 1,
         endLine: node.endPosition.row + 1,
         parentQualifiedName: parentQualified,
+        ...(trackDeclarations && { tsDeclaration: declarationSpan(node, nameNode) }),
       });
       const body = node.childForFieldName('body');
       if (body) walkTypeScriptRefsOnly(body, addRef);
@@ -324,6 +345,7 @@ function walkTypeScript(
           isExported: parentExported,
           startLine: node.startPosition.row + 1,
           endLine: node.endPosition.row + 1,
+          ...(trackDeclarations && { tsDeclaration: declarationSpan(decl, nameNode) }),
         });
         walkTypeScriptRefsOnly(valNode, addRef);
       } else if (valNode) {
@@ -361,8 +383,12 @@ function walkTypeScript(
   }
 
   for (const child of node.namedChildren) {
-    walkTypeScript(child, lines, parentQualified, false, symbols, addRef);
+    walkTypeScript(child, lines, parentQualified, false, symbols, addRef, trackDeclarations);
   }
+}
+
+function declarationSpan(node: SyntaxNode, name: SyntaxNode) {
+  return { name: name.startIndex, start: node.startIndex, end: node.endIndex };
 }
 
 function walkTypeScriptRefsOnly(

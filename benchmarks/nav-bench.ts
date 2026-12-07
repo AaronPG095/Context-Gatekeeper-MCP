@@ -5,12 +5,14 @@ import { encode } from 'gpt-tokenizer/encoding/o200k_base';
 import { indexWorkspace } from '../src/ast/indexer.js';
 import { openDatabase } from '../src/store/db.js';
 import { SymbolStore } from '../src/store/symbols.js';
+import { findReferences } from '../src/tools/find-references.js';
 import { readSymbol, readSymbols, type ReadSymbolsResult } from '../src/tools/read-symbol.js';
 import { repoMap } from '../src/tools/repo-map.js';
 import { symbolOutline } from '../src/tools/symbol-outline.js';
 
 export const MIN_NAV_REDUCTION_PCT = 70;
 export const MIN_BUDGETED_NAV_REDUCTION_PCT = 30;
+const MIN_COLLISION_REDUCTION_PCT = 30;
 
 export interface NavBenchResult {
   rawTokens: number;
@@ -203,6 +205,59 @@ export async function runBudgetedNavBenchmark(): Promise<NavBenchResult> {
       passed: reductionPct >= MIN_BUDGETED_NAV_REDUCTION_PCT &&
         map.omitted_count > 0 && pages.length > 1 && !cursor && evidenceRecovered &&
         [map.content, ...pages.map((page) => page.text)].every((text) => text.length <= 12_000),
+    };
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** Compare otherwise identical reference lookup and follow-up reads in colliding modules. */
+export async function runCollisionNavBenchmark(): Promise<NavBenchResult & { recovered: number; required: number }> {
+  const dir = mkdtempSync(join(tmpdir(), 'cgk-collision-nav-bench-'));
+  const db = openDatabase(':memory:');
+  try {
+    const symbol = 'renderSummary';
+    const file = 'reports.ts';
+    const requiredFiles = ['weekly.ts', 'monthly.ts', 'annual.ts'];
+    writeFileSync(join(dir, file), `export function ${symbol}() { return "report"; }\n`);
+    const writeCaller = (caller: string, module: string) => writeFileSync(join(dir, caller), [
+      `import { ${symbol} } from "./${module}.js";`,
+      `export function runReport() { return ${symbol}(); }`,
+    ].join('\n'));
+    for (const caller of requiredFiles) writeCaller(caller, 'reports');
+    for (let i = 0; i < 64; i += 1) {
+      writeFileSync(join(dir, `service-${i}.ts`), `export function ${symbol}() { return "service ${i}"; }`);
+      writeCaller(`service-${i}-caller.ts`, `service-${i}`);
+    }
+
+    const store = new SymbolStore(db);
+    await indexWorkspace(store, dir);
+    const followUps = requiredFiles.flatMap((caller) => {
+      const request = { file: caller, symbol: 'runReport', include_deps: true };
+      return [
+        JSON.stringify({ name: 'read_symbol', arguments: request }),
+        readSymbols(store, { rootDir: dir, file: caller, symbols: ['runReport'], includeDeps: true }).text,
+      ];
+    });
+    const unscoped = { symbol };
+    const scoped = { symbol, file };
+    const baseline = findReferences(store, unscoped);
+    const resolved = findReferences(store, scoped);
+    const countTokens = (input: typeof unscoped, output: string) => [
+      JSON.stringify({ name: 'find_references', arguments: input }), output, ...followUps,
+    ].reduce((total, message) => total + encode(message).length, 0);
+    const rawTokens = countTokens(unscoped, baseline.content);
+    const navTokens = countTokens(scoped, resolved.content);
+    const required = requiredFiles.length;
+    const recovered = requiredFiles.filter((caller) =>
+      [baseline, resolved].every((response) =>
+        response.content.split('\n').some((line) => line.startsWith(`${caller}:L2 |`))),
+    ).length;
+    const reductionPct = ((rawTokens - navTokens) / rawTokens) * 100;
+    return {
+      rawTokens, navTokens, reductionPct, recovered, required,
+      passed: reductionPct >= MIN_COLLISION_REDUCTION_PCT && recovered === required && resolved.count === required,
     };
   } finally {
     db.close();
