@@ -72,6 +72,22 @@ interface SourcePath {
   lang: SupportedLang;
 }
 
+function goImportPath(rootDir: string, relPath: string, modules: Map<string, string | undefined>): string | undefined {
+  const parts = relPath.split('/').slice(0, -1);
+  for (let depth = parts.length; depth >= 0; depth -= 1) {
+    const directory = parts.slice(0, depth).join('/');
+    if (!modules.has(directory)) {
+      const manifest = join(rootDir, directory, 'go.mod');
+      const stat = lstatSync(manifest, { throwIfNoEntry: false });
+      const text = stat?.isFile() ? readFileSync(manifest, 'utf8') : '';
+      const module = /^\s*module[ \t]+(?:"([^"\s]+)"|([^\s"]+))/m.exec(text);
+      modules.set(directory, module ? module[1] ?? module[2] : stat ? '' : undefined);
+    }
+    const module = modules.get(directory);
+    if (module !== undefined) return module ? [module, ...parts.slice(depth)].join('/') : undefined;
+  }
+}
+
 function* walkSources(rootDir: string, dir: string, rules: GitignoreRule[]): Generator<SourcePath> {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const fullPath = join(dir, entry.name);
@@ -166,6 +182,7 @@ async function refreshIndex(
   const parsers = cachedParsers ?? new Map<SupportedLang, Parser>();
   const files: UpsertFileIndexInput[] = [];
   const mtimes: Array<{ relPath: string; mtimeMs: number }> = [];
+  const goModules = new Map<string, string | undefined>();
   let skipped = 0;
 
   const getCachedParser = async (lang: SupportedLang): Promise<Parser> => {
@@ -185,7 +202,9 @@ async function refreshIndex(
       const existing = store.getFileMeta(relPath);
       const raw = readFileSync(fullPath);
       const sha256 = createHash('sha256').update(raw).digest('hex');
-      if (existing?.ast_version === AST_INDEX_VERSION && existing.sha256 === sha256) {
+      const importPath = lang === 'go' ? goImportPath(rootDir, relPath, goModules) : undefined;
+      if (existing?.ast_version === AST_INDEX_VERSION && existing.sha256 === sha256 &&
+        (existing.binding_import_path ?? undefined) === importPath) {
         if (existing.mtime_ms !== mtimeMs) mtimes.push({ relPath, mtimeMs });
         skipped += 1;
         continue;
@@ -207,6 +226,7 @@ async function refreshIndex(
           extracted = extractFileAst(lang, source, await getCachedParser(lang));
       }
 
+      if (extracted.bindings && 'entries' in extracted.bindings && importPath) extracted.bindings.importPath = importPath;
       files.push({
         relPath,
         lang,
@@ -215,7 +235,7 @@ async function refreshIndex(
         lineCount: extracted.lineCount,
         symbols: extracted.symbols,
         refs: extracted.refs,
-        tsExports: extracted.tsExports,
+        bindings: extracted.bindings,
       });
     }
   } finally {

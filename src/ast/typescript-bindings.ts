@@ -342,15 +342,15 @@ export function extractTypeScriptBindings(root: Node, lines: string[], refs: Sym
       refs.push(ref);
       bySite.set(key, ref);
     }
-    ref.tsTarget = reference.resolved;
-    ref.tsOffset = site.startIndex;
+    ref.bindingTarget = reference.resolved;
+    ref.bindingOffset = site.startIndex;
   }
   return collectExports(root, moduleScope);
 }
 
 interface IndexedModule {
   exports: TypeScriptExports;
-  declarations: Map<number, number>;
+  declarations: ReadonlyMap<number, number>;
 }
 
 const UNKNOWN = Symbol('unresolved export');
@@ -378,7 +378,7 @@ export function createRelativeModuleResolver(typedPaths: ReadonlySet<string>, in
   };
 }
 
-export function createTypeScriptResolver(modules: Map<string, IndexedModule>, indexedPaths: Set<string>) {
+export function createTypeScriptResolver(modules: Map<string, IndexedModule>, indexedPaths: ReadonlySet<string>) {
   const candidates = createRelativeModuleResolver(new Set(modules.keys()), indexedPaths);
 
   function resolve(from: string, binding: TypeScriptTarget, stack: Set<string>): Resolution {

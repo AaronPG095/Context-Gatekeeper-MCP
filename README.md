@@ -18,7 +18,7 @@ A local-first **MCP server + CLI proxy** for coding agents (**Claude Code**, **O
 | `read_symbol` | Exact source body of one or more symbols (`symbol` or `symbols[]`), optionally with 1-hop callee signatures (`include_deps`) | `file`, `symbol?`, `symbols?`, `include_deps?`, `cursor?`, `root?` |
 | `find_references` | Indexed call sites and type references | `symbol`, `file?`, `limit?`, `root?` |
 
-Pass the repository-relative declaration `file` to narrow TypeScript and TSX results to that declaration. This resolves lexical bindings, import aliases, and relative re-exports. Dynamic or ambiguous targets are omitted. Omitting `file`, or selecting a declaration file in another language, uses name-only matching. For TypeScript and TSX, `read_symbol(include_deps: true)` uses the same resolved declarations for dependency signatures.
+Pass the repository-relative declaration `file` for static matches in TypeScript/TSX, Python, Go, Rust, and C#. Scoped resolution follows static imports and aliases and skips ambiguous targets. Omitting `file` or selecting a language without scoped resolution uses name-only matching. TypeScript and TSX also follow relative re-exports and use the same resolved declarations for `read_symbol(include_deps: true)`.
 
 `repo_map` and `read_symbol` return up to 12,000 characters, including omission and continuation notices. For a continued symbol read, repeat the same arguments with the returned `cursor`. If the source changes, start again with a fresh read. A source line larger than one page continues as exact text on the next page.
 

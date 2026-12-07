@@ -26,9 +26,13 @@ function enqueue(work: () => Promise<unknown>, onError: (message: string) => voi
 }
 
 function refresh(path: string, verifyCasing = true): Promise<unknown> {
-  return path && path !== '.gitignore'
+  return path && !affectsModuleIndex(path)
     ? indexWatchedPath(store, rootDir, path, parsers, verifyCasing)
     : indexWorkspace(store, rootDir, parsers);
+}
+
+function affectsModuleIndex(path: string): boolean {
+  return path === '.gitignore' || path === 'go.mod' || path.endsWith('/go.mod');
 }
 
 async function reconcile(path: string, verifyCasing = true): Promise<void> {
@@ -44,7 +48,7 @@ async function reconcile(path: string, verifyCasing = true): Promise<void> {
 const watcher = watch(rootDir, { recursive: true }, (event, file) => {
   const path = normalizeRelPath(file ?? '');
   if (path.split('/').some((part) => DEFAULT_IGNORED_DIRS.has(part))) return;
-  if (event === 'change' && path && path !== '.gitignore' && !detectLanguage(path)) return;
+  if (event === 'change' && path && !affectsModuleIndex(path) && !detectLanguage(path)) return;
   const previous = pending.get(path);
   clearTimeout(previous?.timer);
   const renamed = event === 'rename' || previous?.renamed === true;

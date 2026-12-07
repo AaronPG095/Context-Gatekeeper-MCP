@@ -1,13 +1,15 @@
 import type Parser from 'web-tree-sitter';
 import type { SymbolInput, SymbolRefInput } from '../store/symbols.js';
 import type { SupportedLang } from './parser.js';
-import { defaultExportKind, extractModuleImports, extractTypeScriptBindings, isTypeScript, type TypeScriptExports } from './typescript-bindings.js';
+import { bindingResolverFor, type BindingMetadata } from './binding-resolver.js';
+import { declarationSpan } from './bindings/static.js';
+import { defaultExportKind, isTypeScript } from './typescript-bindings.js';
 
 export interface ExtractedFileAst {
   symbols: SymbolInput[];
   refs: SymbolRefInput[];
   lineCount: number;
-  tsExports?: TypeScriptExports;
+  bindings?: BindingMetadata;
 }
 
 type SyntaxNode = Parser.SyntaxNode;
@@ -106,9 +108,7 @@ export function extractFileAst(
       symbols,
       refs,
       lineCount: lines.length,
-      tsExports: isTypeScript(lang) ? extractTypeScriptBindings(tree.rootNode, lines, refs)
-        : lang === 'javascript' ? { named: [], stars: [], imports: extractModuleImports(tree.rootNode) }
-          : undefined,
+      bindings: bindingResolverFor(lang)?.extract(tree.rootNode, lines, refs, symbols),
     };
   } finally {
     tree.delete();
@@ -197,6 +197,7 @@ function walkGoOrRust(
         startLine: node.startPosition.row + 1,
         endLine: node.endPosition.row + 1,
         parentQualifiedName: owner,
+        declaration: declarationSpan(node, declaredName),
       });
     }
     scope = qualifiedName;
@@ -282,7 +283,7 @@ function walkTypeScript(
         startLine: node.startPosition.row + 1,
         endLine: node.endPosition.row + 1,
         parentQualifiedName: parentQualified,
-        ...(trackDeclarations && { tsDeclaration: declarationSpan(node, nameNode) }),
+        ...(trackDeclarations && { declaration: declarationSpan(node, nameNode) }),
       });
 
       const body = node.childForFieldName('body');
@@ -314,7 +315,7 @@ function walkTypeScript(
         startLine: node.startPosition.row + 1,
         endLine: node.endPosition.row + 1,
         parentQualifiedName: parentQualified,
-        ...(trackDeclarations && { tsDeclaration: declarationSpan(node, nameNode) }),
+        ...(trackDeclarations && { declaration: declarationSpan(node, nameNode) }),
       });
       const body = node.childForFieldName('body');
       if (body) walkTypeScriptRefsOnly(body, addRef);
@@ -347,7 +348,7 @@ function walkTypeScript(
           isExported: parentExported,
           startLine: node.startPosition.row + 1,
           endLine: node.endPosition.row + 1,
-          ...(trackDeclarations && { tsDeclaration: declarationSpan(decl, nameNode) }),
+          ...(trackDeclarations && { declaration: declarationSpan(decl, nameNode) }),
         });
         walkTypeScriptRefsOnly(valNode, addRef);
       } else if (valNode) {
@@ -387,10 +388,6 @@ function walkTypeScript(
   for (const child of node.namedChildren) {
     walkTypeScript(child, lines, parentQualified, false, symbols, addRef, trackDeclarations);
   }
-}
-
-function declarationSpan(node: SyntaxNode, name: SyntaxNode) {
-  return { name: name.startIndex, start: node.startIndex, end: node.endIndex };
 }
 
 function walkTypeScriptRefsOnly(
@@ -455,8 +452,9 @@ function walkCSharp(
     t === 'record_declaration' ||
     t === 'enum_declaration'
   ) {
-    const name = getFieldText(node, 'name');
-    if (name) {
+    const nameNode = node.childForFieldName('name');
+    if (nameNode) {
+      const name = nameNode.text;
       const kind = t.replace('_declaration', '');
       const qualifiedName = parentQualified ? `${parentQualified}.${name}` : name;
       symbols.push({
@@ -469,6 +467,7 @@ function walkCSharp(
         startLine: node.startPosition.row + 1,
         endLine: node.endPosition.row + 1,
         parentQualifiedName: parentQualified,
+        declaration: declarationSpan(node, nameNode),
       });
       const body = node.childForFieldName('body');
       if (body) {
@@ -488,8 +487,9 @@ function walkCSharp(
     t === 'constructor_declaration' ||
     t === 'property_declaration'
   ) {
-    const name = getFieldText(node, 'name');
-    if (name) {
+    const nameNode = node.childForFieldName('name');
+    if (nameNode) {
+      const name = nameNode.text;
       const kind =
         t === 'method_declaration'
           ? 'method'
@@ -507,6 +507,7 @@ function walkCSharp(
         startLine: node.startPosition.row + 1,
         endLine: node.endPosition.row + 1,
         parentQualifiedName: parentQualified,
+        declaration: declarationSpan(node, nameNode),
       });
       const body = node.childForFieldName('body');
       if (body) {
@@ -587,8 +588,9 @@ function walkPython(
   const t = node.type;
 
   if (t === 'class_definition') {
-    const name = getFieldText(node, 'name');
-    if (name) {
+    const nameNode = node.childForFieldName('name');
+    if (nameNode) {
+      const name = nameNode.text;
       const qualifiedName = parentQualified ? `${parentQualified}.${name}` : name;
       symbols.push({
         name,
@@ -600,6 +602,7 @@ function walkPython(
         startLine: node.startPosition.row + 1,
         endLine: node.endPosition.row + 1,
         parentQualifiedName: parentQualified,
+        declaration: declarationSpan(node, nameNode),
       });
       const body = node.childForFieldName('body');
       if (body) walkPython(body, lines, qualifiedName, symbols, addRef);
@@ -608,8 +611,9 @@ function walkPython(
   }
 
   if (t === 'function_definition') {
-    const name = getFieldText(node, 'name');
-    if (name) {
+    const nameNode = node.childForFieldName('name');
+    if (nameNode) {
+      const name = nameNode.text;
       const qualifiedName = parentQualified ? `${parentQualified}.${name}` : name;
       symbols.push({
         name,
@@ -621,6 +625,7 @@ function walkPython(
         startLine: node.startPosition.row + 1,
         endLine: node.endPosition.row + 1,
         parentQualifiedName: parentQualified,
+        declaration: declarationSpan(node, nameNode),
       });
       const body = node.childForFieldName('body');
       if (body) walkPythonRefsOnly(body, addRef);
