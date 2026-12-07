@@ -53,7 +53,7 @@ Prioritized token-efficiency improvements beyond **v0.1.1**.
 
 See architecture blueprint: [Next-Era Architecture](architecture/CGK-Blueprint-Next-Era-Architecture-v1.1-to-v2.0.md).
 
-- [ ] **Phase 1 (`v1.1`) — MCP 2026 Protocol Modernization & UX Polish:** Add `ToolAnnotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), `notifications/progress` for long runs/indexing, and `artifact://` MCP Resources while keeping `tools/list` `<900` tokens.
+- [x] **Phase 1 (`v1.1`) — MCP 2026 Protocol Modernization & UX Polish:** Add `ToolAnnotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), `notifications/progress` for long runs/indexing, and `artifact://` MCP Resources while keeping `tools/list` `<900` tokens.
 - [ ] **Phase 2 (`v1.2`) — Event-Driven File Watching & Shared Local Daemon:** Add opt-in debounced `fs.watch` incremental AST updates (`<50ms`) and an optional shared local IPC daemon for multi-agent/swarm concurrency.
 - [ ] **Phase 3 (`v1.3`) — Personalized PageRank `repo_map` & Task-Focused Ranking:** Upgrade `repo_map` to Personalized PageRank over the file/symbol graph seeded by git changes or `focus_files[]`.
 - [ ] **Phase 4 (`v1.4`) — Multi-Language Declaration Resolution:** Generalize `typescript-bindings.ts` into a pluggable `BindingResolver` for Python, Go, Rust, and C#.

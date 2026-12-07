@@ -1,7 +1,15 @@
 import { readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js';
+import {
+  ErrorCode,
+  McpError,
+  type ServerNotification,
+  type ServerRequest,
+  type ToolAnnotations,
+} from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { WorkspaceIndex } from './ast/workspace-index.js';
 import { ArtifactStore } from './store/artifacts.js';
@@ -42,6 +50,30 @@ interface WorkspaceContext {
   index: WorkspaceIndex;
 }
 
+const readOnlyAnnotations = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+} satisfies ToolAnnotations;
+
+const artifactMimeType = 'text/plain';
+
+function reportProgress(
+  extra: RequestHandlerExtra<ServerRequest, ServerNotification>,
+  progress: number,
+  message: string,
+): Promise<void> | undefined {
+  const progressToken = extra._meta?.progressToken;
+  if (progressToken === undefined || extra.signal.aborted) return;
+  return extra.sendNotification({
+    method: 'notifications/progress',
+    params: { progressToken, progress, total: 2, message },
+  }).catch(() => {
+    // Transport failures in optional progress updates must not fail the tool.
+  });
+}
+
 function safeRecord(telemetry: TelemetryStore, input: RecordToolEventInput): void {
   try {
     telemetry.recordEvent(input);
@@ -69,7 +101,7 @@ function readPackageVersion(): string {
       // Try the next package location if this one cannot be read or parsed.
     }
   }
-  return '1.0.0';
+  return '1.1.0';
 }
 
 /**
@@ -145,10 +177,44 @@ export function createGatekeeperServer(
     version: readPackageVersion(),
   });
 
+  server.registerResource(
+    'artifact',
+    new ResourceTemplate('artifact://{id}', {
+      list: () => {
+        const ids = new Set([...workspaces.values()].flatMap((ws) => ws.artifactStore.listArtifactIds()));
+        return { resources: [...ids].map((id) => ({ uri: `artifact://${id}`, name: id })) };
+      },
+    }),
+    { mimeType: artifactMimeType, description: 'Stored command output.' },
+    (uri, { id }) => {
+      if (typeof id !== 'string' || uri.href !== `artifact://${id}`) {
+        throw new McpError(ErrorCode.InvalidParams, `Invalid artifact URI: ${uri}`);
+      }
+      const { artifactStore } = resolveArtifactWorkspace(id);
+      return artifactStore.readSnapshot(() => {
+        const artifact = artifactStore.getArtifact(id);
+        if (!artifact) {
+          throw new McpError(ErrorCode.InvalidParams, `Artifact ${id} not found.`);
+        }
+        const lines: string[] = [];
+        for (const { text } of artifactStore.iterateLineRange(id, 1, artifact.raw_lines)) {
+          lines.push(text + '\n');
+        }
+        return { contents: [{ uri: uri.href, mimeType: artifactMimeType, text: lines.join('') }] };
+      });
+    },
+  );
+
   server.registerTool(
     'run_compact',
     {
-      description: 'Run command, index raw output in FTS5, return compact summary + artifact_id.',
+      description: 'Run a command and return a summary + artifact_id.',
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: true,
+      },
       inputSchema: {
         command: z.string(),
         cwd: z.string().optional(),
@@ -157,9 +223,10 @@ export function createGatekeeperServer(
         query: z.string().optional(),
       },
     },
-    async ({ command, cwd, timeout_ms, delta, query }) => {
+    async ({ command, cwd, timeout_ms, delta, query }, extra) => {
       const started = Date.now();
       const ws = getWorkspace(cwd);
+      await reportProgress(extra, 1, 'Running command');
       const res = await runCompact(ws.artifactStore, {
         command,
         cwd: ws.rootDir,
@@ -168,6 +235,9 @@ export function createGatekeeperServer(
         query,
       });
       artifactOwners.set(res.artifact_id, ws);
+      await server.server.sendResourceListChanged().catch(() => {
+        // The artifact is already persisted if the client disconnects.
+      });
       const text = formatRunHeader(res) + res.summary;
       safeRecord(ws.telemetryStore, {
         tool: 'run_compact',
@@ -177,6 +247,7 @@ export function createGatekeeperServer(
         returnedChars: text.length,
         durationMs: Date.now() - started,
       });
+      await reportProgress(extra, 2, 'Output stored');
       return {
         content: [{ type: 'text', text }],
       };
@@ -186,7 +257,8 @@ export function createGatekeeperServer(
   server.registerTool(
     'fetch_chunk',
     {
-      description: 'Fetch raw lines from artifact_id by FTS5 query or line_range (e.g. "10-40").',
+      description: 'Fetch artifact lines by query or line_range (e.g. "10-40").',
+      annotations: readOnlyAnnotations,
       inputSchema: {
         artifact_id: z.string(),
         query: z.string().optional(),
@@ -225,7 +297,8 @@ export function createGatekeeperServer(
   server.registerTool(
     'repo_map',
     {
-      description: 'Compact map of indexed files/symbols or FTS5 symbol search via query.',
+      description: 'Map repository files and symbols, or search symbols by query.',
+      annotations: readOnlyAnnotations,
       inputSchema: {
         path: z.string().optional(),
         depth: z.number().int().min(0).optional(),
@@ -234,9 +307,10 @@ export function createGatekeeperServer(
         root: z.string().optional(),
       },
     },
-    async ({ path, depth, limit, query, root }) => {
+    async ({ path, depth, limit, query, root }, extra) => {
       const started = Date.now();
       const ws = getWorkspace(root);
+      await reportProgress(extra, 1, 'Preparing repository index');
       await ws.index.ensureIndexed();
       const res = repoMap(ws.symbolStore, { path, depth, limit, query, rootDir: ws.rootDir });
       safeRecord(ws.telemetryStore, {
@@ -246,6 +320,7 @@ export function createGatekeeperServer(
         returnedChars: res.content.length,
         durationMs: Date.now() - started,
       });
+      await reportProgress(extra, 2, 'Repository map ready');
       return { content: [{ type: 'text', text: res.content }] };
     },
   );
@@ -253,7 +328,8 @@ export function createGatekeeperServer(
   server.registerTool(
     'symbol_outline',
     {
-      description: 'List symbols, signatures, and line ranges in file (no bodies).',
+      description: 'List file symbols, signatures, and line ranges.',
+      annotations: readOnlyAnnotations,
       inputSchema: {
         file: z.string(),
         root: z.string().optional(),
@@ -280,7 +356,8 @@ export function createGatekeeperServer(
   server.registerTool(
     'read_symbol',
     {
-      description: 'Read exact body of one or more symbols (Name or Parent.Name). Repeat the same arguments with the returned cursor to continue.',
+      description: 'Read symbol bodies (Name or Parent.Name). Continue with the same arguments plus cursor.',
+      annotations: readOnlyAnnotations,
       inputSchema: {
         file: z.string(),
         symbol: z.string().optional(),
@@ -322,7 +399,8 @@ export function createGatekeeperServer(
   server.registerTool(
     'find_references',
     {
-      description: 'Find call sites and type references. Pass the declaration file for TS/TSX binding resolution.',
+      description: 'Find call sites and type references. Pass the declaration file for TS/TSX.',
+      annotations: readOnlyAnnotations,
       inputSchema: {
         symbol: z.string(),
         file: z.string().optional(),

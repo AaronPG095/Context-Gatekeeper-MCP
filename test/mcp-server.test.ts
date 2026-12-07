@@ -4,6 +4,12 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import {
+  ErrorCode,
+  ProgressNotificationSchema,
+  ResourceListChangedNotificationSchema,
+  type ProgressNotificationParams,
+} from '@modelcontextprotocol/sdk/types.js';
 import { encode } from 'gpt-tokenizer/encoding/o200k_base';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -58,7 +64,8 @@ describe('MCP stdio server & CLI proxy E2E', () => {
     await client.connect(transport);
     expect(client.getServerVersion()?.name).toBe('contextplane');
 
-    const { tools } = await client.listTools();
+    const toolList = await client.listTools();
+    const { tools } = toolList;
     expect(tools.map((t) => t.name).sort()).toEqual([
       'fetch_chunk',
       'find_references',
@@ -68,8 +75,38 @@ describe('MCP stdio server & CLI proxy E2E', () => {
       'symbol_outline',
     ]);
 
-    const schemaTokens = encode(JSON.stringify(tools)).length;
+    for (const { name, annotations } of tools) {
+      const readOnly = name !== 'run_compact';
+      expect(annotations, name).toEqual({
+        readOnlyHint: readOnly,
+        destructiveHint: !readOnly,
+        idempotentHint: readOnly,
+        openWorldHint: !readOnly,
+      });
+    }
+
+    const schemaTokens = encode(JSON.stringify(toolList)).length;
     expect(schemaTokens).toBeLessThan(900);
+
+    expect(await client.listResourceTemplates()).toEqual({
+      resourceTemplates: [{
+        name: 'artifact',
+        uriTemplate: 'artifact://{id}',
+        mimeType: 'text/plain',
+        description: 'Stored command output.',
+      }],
+    });
+    expect((await client.listResources()).resources).toEqual([]);
+
+    const notifications: ProgressNotificationParams[] = [];
+    let resourceListChanges = 0;
+    const receive = transport.onmessage;
+    transport.onmessage = (message) => {
+      const parsed = ProgressNotificationSchema.safeParse(message);
+      if (parsed.success) notifications.push(parsed.data.params);
+      if (ResourceListChangedNotificationSchema.safeParse(message).success) resourceListChanges += 1;
+      receive?.(message);
+    };
 
     // 1. run_compact -> fetch_chunk
     writeFileSync(
@@ -81,10 +118,29 @@ describe('MCP stdio server & CLI proxy E2E', () => {
       arguments: {
         command: 'node emit.mjs',
       },
-    });
+    }, undefined, { onprogress: () => {} });
     const runText = (runRes.content as Array<{ text: string }>)[0].text;
     const match = runText.match(/artifact_id=(art_[0-9a-f]{8})/);
     expect(match).not.toBeNull();
+    expect(notifications.map(({ progress, total, message }) => [progress, total, message])).toEqual([
+      [1, 2, 'Running command'],
+      [2, 2, 'Output stored'],
+    ]);
+    expect(notifications[0].progressToken).toBe(notifications[1].progressToken);
+    expect(resourceListChanges).toBe(1);
+
+    const uri = `artifact://${match![1]}`;
+    expect((await client.listResources()).resources).toEqual([
+      expect.objectContaining({ uri, name: match![1], mimeType: 'text/plain' }),
+    ]);
+    expect((await client.readResource({ uri })).contents).toEqual([{
+      uri,
+      mimeType: 'text/plain',
+      text: Array.from({ length: 12 }, (_, i) => i === 6 ? 'ERR_MCP: boom\n' : `ok ${i + 1}\n`).join(''),
+    }]);
+    await expect(client.readResource({ uri: 'artifact://missing' })).rejects.toMatchObject({
+      code: ErrorCode.InvalidParams,
+    });
 
     const fetchRes = await client.callTool({
       name: 'fetch_chunk',
@@ -98,15 +154,27 @@ describe('MCP stdio server & CLI proxy E2E', () => {
     expect(fetchText).toContain('*L7: ERR_MCP: boom');
 
     // 2. repo_map -> symbol_outline -> read_symbol -> find_references (auto-indexed)
-    const mapRes = await client.callTool({ name: 'repo_map', arguments: {} });
+    const mapRes = await client.callTool(
+      { name: 'repo_map', arguments: {} },
+      undefined,
+      { onprogress: () => {} },
+    );
     const mapText = (mapRes.content as Array<{ text: string }>)[0].text;
     expect(mapText).toContain('src/greeter.ts');
+    expect(notifications.slice(2).map(({ progress, total, message }) => [progress, total, message])).toEqual([
+      [1, 2, 'Preparing repository index'],
+      [2, 2, 'Repository map ready'],
+    ]);
+    expect(notifications[2].progressToken).toBe(notifications[3].progressToken);
+    expect(notifications[0].progressToken).not.toBe(notifications[2].progressToken);
 
+    await client.callTool({ name: 'run_compact', arguments: { command: 'node emit.mjs' } });
     const searchMap = await client.callTool({
       name: 'repo_map',
       arguments: { query: 'greet' },
     });
     expect((searchMap.content as Array<{ text: string }>)[0].text).toContain('Greeter.greet');
+    expect(notifications).toHaveLength(4);
 
     const outlineRes = await client.callTool({
       name: 'symbol_outline',
@@ -139,7 +207,7 @@ describe('MCP stdio server & CLI proxy E2E', () => {
     expect(stderrText).not.toContain('ExperimentalWarning');
   }, 15_000);
 
-  it('supports CLI proxy run and fetch subcommands', () => {
+  it('supports CLI proxy run and fetch and discovers its stored artifact over MCP', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'cgk-cli-proxy-'));
     tempDirs.push(dir);
     const dbPath = join(dir, 'cli.db');
@@ -158,7 +226,23 @@ describe('MCP stdio server & CLI proxy E2E', () => {
       { encoding: 'utf8' },
     );
     expect(fetchOut).toContain('L1: hello cli');
-  });
+
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [CLI_PATH, '--root', dir, '--db', dbPath],
+      stderr: 'pipe',
+    });
+    transports.push(transport);
+    const client = new Client({ name: 'cgk-artifact-test', version: '0.1.0' });
+    await client.connect(transport);
+    const uri = `artifact://${idMatch![1]}`;
+    expect((await client.listResources()).resources).toEqual([
+      expect.objectContaining({ uri }),
+    ]);
+    expect((await client.readResource({ uri })).contents).toEqual([
+      { uri, mimeType: 'text/plain', text: 'hello cli\n' },
+    ]);
+  }, 15_000);
 
   it('navigates a second repo via optional root parameter without polluting it', async () => {
     const dirA = mkdtempSync(join(tmpdir(), 'cgk-repo-a-'));
