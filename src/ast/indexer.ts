@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { AST_INDEX_VERSION, normalizeRelPath, type SymbolStore, type UpsertFileIndexInput } from '../store/symbols.js';
 import { extractFileAst, extractMarkdown, extractPowerShell, extractXaml } from './extract.js';
@@ -13,7 +13,7 @@ export interface IndexStats {
   totalFiles: number;
 }
 
-const DEFAULT_IGNORED_DIRS = new Set([
+export const DEFAULT_IGNORED_DIRS: ReadonlySet<string> = new Set([
   '.git',
   'node_modules',
   'dist',
@@ -88,8 +88,53 @@ function* walkSources(rootDir: string, dir: string, rules: GitignoreRule[]): Gen
 }
 
 /** Index supported files as one snapshot, reusing ASTs for unchanged content. */
-export async function indexWorkspace(store: SymbolStore, rootDir: string): Promise<IndexStats> {
-  return refreshIndex(store, rootDir, walkSources(rootDir, rootDir, compileGitignore(rootDir)), true);
+export async function indexWorkspace(
+  store: SymbolStore, rootDir: string, parsers?: Map<SupportedLang, Parser>,
+): Promise<IndexStats> {
+  return refreshIndex(store, rootDir, walkSources(rootDir, rootDir, compileGitignore(rootDir)), true, undefined, parsers);
+}
+
+/** Reconcile one watcher path, including a moved/removed directory, against the current filesystem. */
+export async function indexWatchedPath(
+  store: SymbolStore, rootDir: string, relPath: string, parsers: Map<SupportedLang, Parser>,
+  verifyCasing = true,
+): Promise<void> {
+  const file = normalizeRelPath(relPath);
+  if (!file || normalizeRelPath(relative(rootDir, resolve(rootDir, file))) !== file || file.startsWith('../') || file === '..') return;
+
+  const rules = compileGitignore(rootDir);
+  const parts = file.split('/');
+  let current = rootDir;
+  for (const [index, part] of parts.entries()) {
+    current = join(current, part);
+    const info = lstatSync(current, { throwIfNoEntry: false });
+    const isDir = info?.isDirectory() ?? false;
+    const path = parts.slice(0, index + 1).join('/');
+    if (!info || info.isSymbolicLink() || (isDir && DEFAULT_IGNORED_DIRS.has(part)) || isIgnored(path, isDir, rules)) {
+      await refreshIndex(store, rootDir, [], true, file, parsers);
+      return;
+    }
+    if (index < parts.length - 1) {
+      if (!isDir) {
+        await refreshIndex(store, rootDir, [], true, file, parsers);
+        return;
+      }
+      continue;
+    }
+    if (verifyCasing && process.platform === 'win32') {
+      const actual = normalizeRelPath(relative(realpathSync.native(rootDir), realpathSync.native(current)));
+      if (actual !== file) {
+        await refreshIndex(store, rootDir, [], true, file, parsers);
+        if (actual.toLowerCase() === file.toLowerCase()) {
+          await indexWatchedPath(store, rootDir, actual, parsers, false);
+        }
+        return;
+      }
+    }
+    const lang = info.isFile() ? detectLanguage(file) : undefined;
+    const paths = isDir ? walkSources(rootDir, current, rules) : lang ? [{ relPath: file, lang }] : [];
+    await refreshIndex(store, rootDir, paths, true, file, parsers);
+  }
 }
 
 /** Refresh one previously indexed file without pruning or scanning its neighbors. */
@@ -113,10 +158,12 @@ async function refreshIndex(
   rootDir: string,
   paths: Iterable<SourcePath>,
   prune: boolean,
+  subtree?: string,
+  cachedParsers?: Map<SupportedLang, Parser>,
 ): Promise<IndexStats> {
   const generation = store.getGeneration();
   const seenPaths = new Set<string>();
-  const parsers = new Map<SupportedLang, Parser>();
+  const parsers = cachedParsers ?? new Map<SupportedLang, Parser>();
   const files: UpsertFileIndexInput[] = [];
   const mtimes: Array<{ relPath: string; mtimeMs: number }> = [];
   let skipped = 0;
@@ -172,12 +219,12 @@ async function refreshIndex(
       });
     }
   } finally {
-    for (const p of parsers.values()) {
-      p.delete();
+    if (!cachedParsers) {
+      for (const p of parsers.values()) p.delete();
     }
   }
   const pruned = store.commitSnapshot(generation, {
-    files, mtimes, seenPaths: prune ? seenPaths : undefined,
+    files, mtimes, seenPaths: prune ? seenPaths : undefined, subtree,
   });
   return { indexed: files.length, skipped, pruned, totalFiles: seenPaths.size };
 }

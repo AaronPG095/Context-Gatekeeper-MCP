@@ -1,36 +1,49 @@
 #!/usr/bin/env node
 import './suppress-warnings.js';
+import { once } from 'node:events';
 import { resolve } from 'node:path';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 
 function parseGlobalFlags(argv: string[]): {
   rootDir: string;
   dbPath?: string;
+  watch: boolean;
+  daemon: boolean;
   rest: string[];
 } {
   let rootDir = process.cwd();
   let dbPath: string | undefined;
+  let watch = ['1', 'true'].includes(process.env.CONTEXTPLANE_WATCH ?? '');
+  let daemon = ['1', 'true'].includes(process.env.CONTEXTPLANE_DAEMON ?? '');
   const rest: string[] = [];
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === '--root' && argv[i + 1]) {
+    if (rest.length === 0 && (arg === 'daemon' || arg === 'serve')) {
+      rest.push(arg);
+    } else if (arg === '--root' && argv[i + 1]) {
       rootDir = resolve(argv[++i]);
     } else if (arg === '--db' && argv[i + 1]) {
       dbPath = argv[++i];
+    } else if (arg === '--watch') {
+      watch = true;
+    } else if (arg === '--daemon') {
+      daemon = true;
     } else {
       rest.push(...argv.slice(i));
       break;
     }
   }
-  return { rootDir, dbPath, rest };
+  return { rootDir, dbPath, watch, daemon, rest };
 }
 
 function printHelp(): void {
   console.error(`contextplane (alias: ctxplane) — Local-first MCP server & CLI proxy
 
 Usage:
-  contextplane [--root <dir>] [--db <path>]  Start MCP stdio server
+  contextplane [--root <dir>] [--db <path>] [--watch]  Start MCP stdio server
+  contextplane daemon [--root <dir>] [--db <path>] [--watch]  Start the shared query daemon
+  contextplane --daemon [--root <dir>] [--db <path>]  Relay MCP stdio to the daemon
   contextplane run <command...>             Run command & print compact summary
   contextplane fetch <artifact_id> [--query <q>] [--range <a..b>] [--context <n>] [--max-lines <n>] [--cursor <cursor>]
   contextplane stats [--all] [--days <n>] [--rule <name>] [--limit <n>] [--json] [--suggestions] [--prune]
@@ -232,7 +245,7 @@ async function runCliProxy(
 }
 
 async function main(): Promise<void> {
-  const { rootDir, dbPath, rest } = parseGlobalFlags(process.argv.slice(2));
+  const { rootDir, dbPath, watch, daemon, rest } = parseGlobalFlags(process.argv.slice(2));
   const sub = rest[0];
 
   if (sub === '--help' || sub === '-h') {
@@ -263,22 +276,61 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (sub === 'daemon' && rest.length === 1) {
+    const { startDaemon } = await import('./daemon/ipc.js');
+    const instance = await startDaemon({ rootDir, dbPath, watch });
+    const shutdown = () => {
+      void instance.close().catch((error: unknown) => {
+        console.error(String(error));
+        process.exitCode = 1;
+      });
+    };
+    process.once('SIGINT', shutdown);
+    process.once('SIGTERM', shutdown);
+    console.error(`ContextPlane daemon listening on ${instance.address}`);
+    return;
+  }
+
   if (sub !== undefined && sub !== 'serve') {
     printHelp();
     process.exitCode = 1;
     return;
   }
 
+  if (daemon) {
+    const { connectDaemon } = await import('./daemon/ipc.js');
+    const socket = await connectDaemon({ rootDir, dbPath });
+    try {
+      const closed = once(socket, 'close');
+      process.stdin.pipe(socket);
+      socket.pipe(process.stdout, { end: false });
+      await closed;
+    } finally {
+      process.stdin.unpipe(socket);
+      process.stdin.pause();
+      socket.destroy();
+    }
+    return;
+  }
+
   const { createGatekeeperServer } = await import('./server.js');
-  const instance = createGatekeeperServer({ rootDir, dbPath });
+  const instance = createGatekeeperServer({ rootDir, dbPath, watch });
   const transport = new StdioServerTransport();
+  let closed = false;
   const shutdown = () => {
-    instance.close();
-    process.exit(0);
+    if (closed) return;
+    closed = true;
+    if (watch) void instance.server.close();
+    void instance.close();
+    if (!watch) process.exit(0);
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
+  if (watch) process.stdin.once('end', shutdown);
   await instance.server.connect(transport);
 }
 
-void main();
+void main().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exitCode = 1;
+});
