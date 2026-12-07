@@ -30,6 +30,7 @@ export interface GatekeeperServerOptions {
   rootDir?: string;
   dbPath?: string;
   indexTtlMs?: number;
+  watch?: boolean;
 }
 
 export interface GatekeeperServerInstance {
@@ -38,7 +39,8 @@ export interface GatekeeperServerInstance {
   artifactStore: ArtifactStore;
   symbolStore: SymbolStore;
   telemetryStore: TelemetryStore;
-  close: () => void;
+  createSession: (readOnly?: boolean) => McpServer;
+  close: () => Promise<void>;
 }
 
 interface WorkspaceContext {
@@ -101,7 +103,7 @@ function readPackageVersion(): string {
       // Try the next package location if this one cannot be read or parsed.
     }
   }
-  return '1.1.0';
+  return '1.2.0';
 }
 
 /**
@@ -122,6 +124,7 @@ export function createGatekeeperServer(
   const createWorkspaceContext = (
     wsRoot: string,
     wsDb: DatabaseSync,
+    wsDbPath: string,
   ): WorkspaceContext => {
     const wsArtifactStore = new ArtifactStore(wsDb);
     const wsSymbolStore = new SymbolStore(wsDb);
@@ -137,14 +140,16 @@ export function createGatekeeperServer(
       artifactStore: wsArtifactStore,
       symbolStore: wsSymbolStore,
       telemetryStore: wsTelemetryStore,
-      index: new WorkspaceIndex(wsSymbolStore, wsRoot, indexTtlMs),
+      index: new WorkspaceIndex(wsSymbolStore, wsRoot, indexTtlMs,
+        options.watch && wsDbPath !== ':memory:' && !wsDbPath.startsWith('file::memory:')
+          ? resolve(wsDbPath) : undefined),
     };
   };
 
   const toRootKey = (p: string) =>
     process.platform === 'win32' ? p.toLowerCase() : p;
 
-  const defaultCtx = createWorkspaceContext(defaultRoot, db);
+  const defaultCtx = createWorkspaceContext(defaultRoot, db, defaultDbPath);
   workspaces.set(toRootKey(defaultRoot), defaultCtx);
 
   const getWorkspace = (requestedRoot?: string): WorkspaceContext => {
@@ -153,8 +158,8 @@ export function createGatekeeperServer(
     const existing = workspaces.get(key);
     if (existing) return existing;
 
-    const wsDb = openDatabase(getDefaultDbPath(target));
-    const ctx = createWorkspaceContext(target, wsDb);
+    const wsDbPath = getDefaultDbPath(target);
+    const ctx = createWorkspaceContext(target, openDatabase(wsDbPath), wsDbPath);
     workspaces.set(key, ctx);
     return ctx;
   };
@@ -172,6 +177,33 @@ export function createGatekeeperServer(
     return defaultCtx;
   };
 
+  const createSession = (readOnly = false) => registerSession({
+    workspaces, artifactOwners, getWorkspace, resolveArtifactWorkspace,
+  }, readOnly);
+
+  let closing: Promise<void> | undefined;
+  return {
+    server: createSession(),
+    db,
+    artifactStore: defaultCtx.artifactStore,
+    symbolStore: defaultCtx.symbolStore,
+    telemetryStore: defaultCtx.telemetryStore,
+    createSession,
+    close: () => closing ??= Promise.all([...workspaces.values()].map((ctx) => {
+      ctx.db.close();
+      return ctx.index.close();
+    })).then(() => undefined),
+  };
+}
+
+function registerSession({
+  workspaces, artifactOwners, getWorkspace, resolveArtifactWorkspace,
+}: {
+  workspaces: Map<string, WorkspaceContext>;
+  artifactOwners: Map<string, WorkspaceContext>;
+  getWorkspace: (root?: string) => WorkspaceContext;
+  resolveArtifactWorkspace: (artifactId: string) => WorkspaceContext;
+}, readOnly: boolean): McpServer {
   const server = new McpServer({
     name: 'contextplane',
     version: readPackageVersion(),
@@ -205,7 +237,7 @@ export function createGatekeeperServer(
     },
   );
 
-  server.registerTool(
+  const commandTool = server.registerTool(
     'run_compact',
     {
       description: 'Run a command and return a summary + artifact_id.',
@@ -253,6 +285,7 @@ export function createGatekeeperServer(
       };
     },
   );
+  if (readOnly) commandTool.remove();
 
   server.registerTool(
     'fetch_chunk',
@@ -424,23 +457,5 @@ export function createGatekeeperServer(
     },
   );
 
-  return {
-    server,
-    db,
-    artifactStore: defaultCtx.artifactStore,
-    symbolStore: defaultCtx.symbolStore,
-    telemetryStore: defaultCtx.telemetryStore,
-    close: () => {
-      const closed = new Set<DatabaseSync>();
-      for (const ctx of workspaces.values()) {
-        if (!closed.has(ctx.db)) {
-          ctx.db.close();
-          closed.add(ctx.db);
-        }
-      }
-      if (!closed.has(db)) {
-        db.close();
-      }
-    },
-  };
+  return server;
 }

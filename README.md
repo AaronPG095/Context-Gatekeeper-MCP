@@ -52,6 +52,21 @@ Run `node scripts/smoke-tarball.mjs` after building to pack and install the npm 
 
 CI checks the build on Linux and Windows with Node 22.5.0 and current Node 22. Tests, benchmarks, and the tarball smoke test use current Node 22 on both platforms because Node 22.5.0 lacks FTS5 and falls below Vitest's supported range.
 
+### Watch mode and shared MCP queries
+
+Use `contextplane --watch --root <workspace>` or set `CONTEXTPLANE_WATCH=1` to update the file-backed AST index as files change. ContextPlane builds the initial snapshot and refreshes changed paths in a background worker.
+
+Start a shared daemon in one terminal and point each agent's MCP stdio command at it.
+
+```sh
+contextplane daemon --watch --root <workspace>
+contextplane --daemon --root <workspace>
+```
+
+`CONTEXTPLANE_DAEMON=1` also enables the stdio relay. Use the same `--root` and, if specified, `--db` on both commands. The daemon keeps one workspace index across clients and serves symbol and artifact queries over an authenticated Windows named pipe or Unix socket. Use the ordinary `contextplane run` command to capture artifacts for the daemon to read. Press Ctrl+C in the daemon terminal to close its connections and release the endpoint.
+
+After a forced termination on POSIX, the socket file can remain. If startup reports `EADDRINUSE`, confirm the previous daemon has exited before removing the socket at the path printed in the error.
+
 ### CLI Proxy Mode
 ```powershell
 node --no-warnings dist/src/cli.js run "dotnet build MyApp.sln"

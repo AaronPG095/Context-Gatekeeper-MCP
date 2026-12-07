@@ -78,6 +78,7 @@ interface IndexChanges {
   files?: UpsertFileIndexInput[];
   mtimes?: Array<{ relPath: string; mtimeMs: number }>;
   seenPaths?: Set<string>;
+  subtree?: string;
 }
 
 export interface SymbolSearchHit {
@@ -130,7 +131,7 @@ export class SymbolStore {
     return this.writeSnapshot(changes, expectedGeneration);
   }
 
-  private writeSnapshot({ files = [], mtimes = [], seenPaths }: IndexChanges, expected?: number): number {
+  private writeSnapshot({ files = [], mtimes = [], seenPaths, subtree }: IndexChanges, expected?: number): number {
     return withTransaction(this.db, 'write', () => {
       const generation = this.getGeneration();
       if (expected !== undefined && generation !== expected) {
@@ -142,7 +143,9 @@ export class SymbolStore {
         this.db.prepare('UPDATE files SET mtime_ms = ?, indexed_at = ? WHERE rel_path = ?')
           .run(mtimeMs, Date.now(), normalizeRelPath(relPath));
       }
-      const deleted = seenPaths ? this.listFilePaths().filter((path) => !seenPaths.has(path)) : [];
+      const deleted = seenPaths
+        ? this.listFilePaths(subtree).filter((path) => !seenPaths.has(path))
+        : [];
       if (deleted.length > 0) {
         const remove = this.db.prepare('DELETE FROM files WHERE rel_path = ?');
         for (const path of deleted) remove.run(path);
@@ -163,10 +166,12 @@ export class SymbolStore {
       .get(norm) as FileRecord | undefined;
   }
 
-  listFilePaths(): string[] {
-    const rows = this.db
-      .prepare('SELECT rel_path FROM files ORDER BY rel_path ASC')
-      .all() as Array<{ rel_path: string }>;
+  listFilePaths(subtree?: string): string[] {
+    const rows = (subtree === undefined
+      ? this.db.prepare('SELECT rel_path FROM files ORDER BY rel_path ASC').all()
+      : this.db.prepare(`SELECT rel_path FROM files WHERE rel_path = ?
+          OR (rel_path >= ? AND rel_path < ?) ORDER BY rel_path ASC`)
+        .all(subtree, `${subtree}/`, `${subtree}0`)) as Array<{ rel_path: string }>;
     return rows.map((r) => r.rel_path);
   }
 
@@ -205,8 +210,9 @@ export class SymbolStore {
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const insertRef = this.db.prepare(`
-      INSERT INTO symbol_refs (file_id, symbol_name, line_no, col_no, snippet, scoped_only, ts_binding, ts_offset)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO symbol_refs (
+        file_id, symbol_name, line_no, col_no, snippet, scoped_only, ts_binding, ts_offset, target_symbol_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const fileRow = upsertFile.get(
@@ -225,6 +231,7 @@ export class SymbolStore {
     deleteRefs.run(fileId);
 
     const idByQualified = new Map<string, number>();
+    const idByOffset = new Map<number, number>();
     for (const sym of input.symbols) {
       const parentId = sym.parentQualifiedName
         ? (idByQualified.get(sym.parentQualifiedName) ?? null)
@@ -244,13 +251,16 @@ export class SymbolStore {
         sym.tsDeclaration?.start ?? null,
         sym.tsDeclaration?.end ?? null,
       );
-      idByQualified.set(sym.qualifiedName, Number(info.lastInsertRowid));
+      const id = Number(info.lastInsertRowid);
+      idByQualified.set(sym.qualifiedName, id);
+      if (sym.tsDeclaration) idByOffset.set(sym.tsDeclaration.name, id);
     }
 
     for (const ref of input.refs) {
       insertRef.run(
         fileId, ref.symbolName, ref.lineNo, ref.colNo, ref.snippet, ref.scopedOnly ? 1 : 0,
         ref.tsTarget === undefined ? null : JSON.stringify(ref.tsTarget), ref.tsOffset ?? null,
+        typeof ref.tsTarget === 'number' ? idByOffset.get(ref.tsTarget) ?? null : null,
       );
     }
   }
@@ -275,7 +285,7 @@ export class SymbolStore {
     const resolve = createTypeScriptResolver(modules, new Set(files.map((file) => file.rel_path)));
     const refs = this.db.prepare(`
       SELECT r.id, r.ts_binding, r.target_symbol_id, f.rel_path FROM symbol_refs r
-      JOIN files f ON f.id = r.file_id WHERE r.ts_binding IS NOT NULL
+      JOIN files f ON f.id = r.file_id WHERE substr(r.ts_binding, 1, 1) = '{'
     `).all() as Array<{ id: number; ts_binding: string; target_symbol_id: number | null; rel_path: string }>;
     const update = this.db.prepare('UPDATE symbol_refs SET target_symbol_id = ? WHERE id = ?');
     for (const ref of refs) {
