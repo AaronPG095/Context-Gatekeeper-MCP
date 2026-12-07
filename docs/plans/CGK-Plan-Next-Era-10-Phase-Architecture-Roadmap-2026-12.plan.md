@@ -1,7 +1,7 @@
 ---
 title: Plan - Feature: Next Era 10-Phase Architecture Roadmap
 ticket: local://CGK:CGK-Plan-Next-Era-10-Phase-Architecture-Roadmap-2026-12
-status: planned
+status: in-progress
 priority: 
 state: 
 due: 
@@ -11,6 +11,9 @@ impact:
 dependsOn: 
 devTicketKey: CGK:CGK-Plan-Next-Era-10-Phase-Architecture-Roadmap-2026-12
 agent: Gemini
+branch: docs/next-era-architecture-roadmap
+worktree: Context-Gatekeeper-MCP
+startedAt: 2026-12-07
 ---
 # Next Era 10-Phase Architecture Roadmap
 
@@ -28,13 +31,13 @@ None
 
 ## Acceptance criteria
 
-- [ ] AC1: `docs/architecture/CGK-Blueprint-Next-Era-Architecture-v1.1-to-v2.0.md` records the full 10-phase architecture, external research synthesis, and non-negotiable invariants.
-- [ ] AC2: `docs/ROADMAP.md` includes the 10-phase Next-Era Roadmap (`v1.1` → `v2.0`) in checkbox (`- [ ]`) format while keeping `Public v1.0.0 npm release` unchecked until `npm publish` completes.
+- [x] AC1: `docs/architecture/CGK-Blueprint-Next-Era-Architecture-v1.1-to-v2.0.md` records the full 10-phase architecture, external research synthesis, and non-negotiable invariants. verified: Created docs/architecture/CGK-Blueprint-Next-Era-Architecture-v1.1-to-v2.0.md with 10-phase architecture and research synthesis
+- [x] AC2: `docs/ROADMAP.md` includes the 10-phase Next-Era Roadmap (`v1.1` → `v2.0`) in checkbox (`- [ ]`) format while keeping `Public v1.0.0 npm release` unchecked until `npm publish` completes. verified: Updated docs/ROADMAP.md with 10-phase Next-Era checklist in checkbox format
 
 ## Steps
 
-- [ ] Write `docs/architecture/CGK-Blueprint-Next-Era-Architecture-v1.1-to-v2.0.md` (AC1)
-- [ ] Update `docs/ROADMAP.md` with the 10-phase Next-Era checklist (AC2)
+- [x] Write `docs/architecture/CGK-Blueprint-Next-Era-Architecture-v1.1-to-v2.0.md` (AC1)
+- [x] Update `docs/ROADMAP.md` with the 10-phase Next-Era checklist (AC2)
 
 ## Risks
 
