@@ -103,7 +103,7 @@ function readPackageVersion(): string {
       // Try the next package location if this one cannot be read or parsed.
     }
   }
-  return '1.3.0';
+  return '1.4.0';
 }
 
 /**
@@ -433,7 +433,7 @@ function registerSession({
   server.registerTool(
     'find_references',
     {
-      description: 'Find call sites and type references. Pass the declaration file for TS/TSX.',
+      description: 'Find call and type references. Pass the declaration file for scoped matches.',
       annotations: readOnlyAnnotations,
       inputSchema: {
         symbol: z.string(),
