@@ -6,7 +6,10 @@ import { handlePreToolUseHook, shouldRewriteCommand } from '../src/hook.js';
 
 const cliPath = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
 
-beforeEach(() => vi.stubEnv('CGK_HOOK_ALLOWLIST', undefined));
+beforeEach(() => {
+  vi.stubEnv('CONTEXTPLANE_HOOK_ALLOWLIST', undefined);
+  vi.stubEnv('CGK_HOOK_ALLOWLIST', undefined);
+});
 afterEach(() => vi.unstubAllEnvs());
 
 describe('shouldRewriteCommand', () => {
@@ -78,10 +81,11 @@ describe('shouldRewriteCommand', () => {
   });
 });
 
-describe('CGK_HOOK_ALLOWLIST', () => {
+describe('CONTEXTPLANE_HOOK_ALLOWLIST', () => {
   beforeEach(() => {
-    vi.stubEnv('CGK_HOOK_ALLOWLIST', [
-      ' npm test ', 'echo', '', 'npx', 'npx.ps1', 'pnpm', 'context-gatekeeper-mcp',
+    vi.stubEnv('CONTEXTPLANE_HOOK_ALLOWLIST', [
+      ' npm test ', 'echo', '', 'npx', 'npx.ps1', 'pnpm',
+      'contextplane', 'ctxplane', 'ctxplane.cmd', 'context-gatekeeper-mcp',
       'context-gatekeeper-mcp.ps1', 'node', 'C:\\nodejs\\node.exe',
     ].join(','));
   });
@@ -104,6 +108,11 @@ describe('CGK_HOOK_ALLOWLIST', () => {
     'echo (git status)',
     'echo first\necho second',
     'echo first\n',
+    'contextplane run go test',
+    'ctxplane run go test',
+    'ctxplane.cmd run go test',
+    'npx -y contextplane@1.0.0 run go test',
+    'pnpm exec ctxplane run go test',
     'context-gatekeeper-mcp run go test',
     'context-gatekeeper-mcp.ps1 run go test',
     'npx -y context-gatekeeper-mcp@1.0.0 run go test',
@@ -121,8 +130,17 @@ describe('CGK_HOOK_ALLOWLIST', () => {
       tool_input: { command: 'echo hello' },
     }));
     expect(JSON.parse(output!)).toMatchObject({
-      hookSpecificOutput: { updatedInput: { command: 'context-gatekeeper-mcp run echo hello' } },
+      hookSpecificOutput: { updatedInput: { command: 'contextplane run echo hello' } },
     });
+  });
+
+  it('uses the legacy allowlist only when the new one is unset', () => {
+    vi.stubEnv('CGK_HOOK_ALLOWLIST', 'git status');
+    expect(shouldRewriteCommand('git status')).toBe(false);
+    vi.stubEnv('CONTEXTPLANE_HOOK_ALLOWLIST', '');
+    expect(shouldRewriteCommand('git status')).toBe(false);
+    vi.stubEnv('CONTEXTPLANE_HOOK_ALLOWLIST', undefined);
+    expect(shouldRewriteCommand('git status')).toBe(true);
   });
 });
 
@@ -141,7 +159,7 @@ describe('handlePreToolUseHook', () => {
         hookEventName: 'PreToolUse',
         permissionDecision: 'allow',
         updatedInput: {
-          command: 'context-gatekeeper-mcp run vitest run',
+          command: 'contextplane run vitest run',
           timeout: 5000,
         },
       },
@@ -172,13 +190,13 @@ describe('CLI hook test', () => {
 
   it('reports the compressor and rewritten command for a single command string', () => {
     expect(runCli('hook', 'test', '  cargo check --workspace  ')).toBe(
-      'Would rewrite (rule: cargo)\ncontext-gatekeeper-mcp run cargo check --workspace\n',
+      'Would rewrite (rule: cargo)\ncontextplane run cargo check --workspace\n',
     );
   });
 
   it('accepts separate arguments and preserves argument boundaries', () => {
     expect(runCli('hook', 'test', 'git', 'grep', 'two words')).toBe(
-      "Would rewrite (rule: search)\ncontext-gatekeeper-mcp run git grep 'two words'\n",
+      "Would rewrite (rule: search)\ncontextplane run git grep 'two words'\n",
     );
   });
 
@@ -189,7 +207,7 @@ describe('CLI hook test', () => {
   it('honors extra prefixes without running the underlying command', () => {
     vi.stubEnv('CGK_HOOK_ALLOWLIST', 'node -e');
     expect(runCli('hook', 'test', 'node -e "process.exit(91)"')).toBe(
-      'Would rewrite (rule: generic)\ncontext-gatekeeper-mcp run node -e "process.exit(91)"\n',
+      'Would rewrite (rule: generic)\ncontextplane run node -e "process.exit(91)"\n',
     );
   });
 
@@ -200,7 +218,8 @@ describe('CLI hook test', () => {
       { encoding: 'utf8' },
     );
     expect(result.status).toBe(0);
-    expect(result.stderr).toContain('hook test <command...>');
+    expect(result.stderr).toContain('contextplane hook test <command...>');
+    expect(result.stderr).toContain('ctxplane');
   });
 });
 

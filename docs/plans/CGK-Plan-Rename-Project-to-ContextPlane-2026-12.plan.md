@@ -1,7 +1,7 @@
 ---
 title: Plan - Feature: Rename Project to ContextPlane
 ticket: local://CGK:CGK-Plan-Rename-Project-to-ContextPlane-2026-12
-status: planned
+status: in-progress
 priority: 
 state: 
 due: 
@@ -11,6 +11,9 @@ impact:
 dependsOn: 
 devTicketKey: CGK:CGK-Plan-Rename-Project-to-ContextPlane-2026-12
 agent: Codex
+branch: feat/rename-to-contextplane
+worktree: Context-Gatekeeper-MCP
+startedAt: 2026-12-07
 ---
 # Rename Project to ContextPlane
 
@@ -28,15 +31,15 @@ None
 
 ## Acceptance criteria
 
-- [ ] AC1: `package.json` uses `"name": "contextplane"`, `"bin": { "contextplane": "./dist/src/cli.js", "ctxplane": "./dist/src/cli.js" }`, and updated repo URLs; `src/server.ts`, `src/cli.ts`, `src/hook.ts`, and `src/compress/registry.ts` use `contextplane` while keeping backward-compatible `CGK_CACHE_DIR` / `CGK_HOOK_ALLOWLIST` and legacy `context-gatekeeper-mcp` wrapper detection.
-- [ ] AC2: `README.md`, `docs/ARCHITECTURE.md`, `docs/ROADMAP.md` (with the rename checked off and npm release updated to `npx -y contextplane`), and `AGENTS.md` reflect `ContextPlane` (`contextplane`).
-- [ ] AC3: `npm run typecheck`, `npm run build`, `npm test`, `npm run bench`, and `node scripts/smoke-tarball.mjs` all pass for `contextplane@1.0.0`.
+- [x] AC1: `package.json` uses `"name": "contextplane"`, `"bin": { "contextplane": "./dist/src/cli.js", "ctxplane": "./dist/src/cli.js" }`, and updated repo URLs; `src/server.ts`, `src/cli.ts`, `src/hook.ts`, and `src/compress/registry.ts` use `contextplane` while keeping backward-compatible `CGK_CACHE_DIR` / `CGK_HOOK_ALLOWLIST` and legacy `context-gatekeeper-mcp` wrapper detection. verified: package.json, server, CLI, hook, registry, and DB/env fallbacks updated to contextplane/ctxplane with CGK_* compatibility
+- [x] AC2: `README.md`, `docs/ARCHITECTURE.md`, `docs/ROADMAP.md` (with the rename checked off and npm release updated to `npx -y contextplane`), and `AGENTS.md` reflect `ContextPlane` (`contextplane`). verified: README.md, docs/ARCHITECTURE.md, docs/ROADMAP.md, and AGENTS.md updated to ContextPlane (contextplane)
+- [x] AC3: `npm run typecheck`, `npm run build`, `npm test`, `npm run bench`, and `node scripts/smoke-tarball.mjs` all pass for `contextplane@1.0.0`. verified: typecheck, build, 13/13 test files (151/151 tests), npm run bench, and smoke-tarball.mjs (contextplane@1.0.0) passed
 
 ## Steps
 
-- [ ] Update package manifest, lockfile, server, CLI, hook, registry, and DB/env fallbacks to `contextplane` / `ctxplane` (AC1)
-- [ ] Update tests, benchmarks, `README.md`, `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`, and `AGENTS.md` (AC2)
-- [ ] Verify `npm run typecheck`, `npm run build`, `npm test`, `npm run bench`, and `node scripts/smoke-tarball.mjs` (AC3)
+- [x] Update package manifest, lockfile, server, CLI, hook, registry, and DB/env fallbacks to `contextplane` / `ctxplane` (AC1)
+- [x] Update tests, benchmarks, `README.md`, `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`, and `AGENTS.md` (AC2)
+- [x] Verify `npm run typecheck`, `npm run build`, `npm test`, `npm run bench`, and `node scripts/smoke-tarball.mjs` (AC3)
 
 ## Risks
 

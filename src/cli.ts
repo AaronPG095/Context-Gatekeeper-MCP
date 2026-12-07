@@ -27,15 +27,15 @@ function parseGlobalFlags(argv: string[]): {
 }
 
 function printHelp(): void {
-  console.error(`context-gatekeeper-mcp — Local-first MCP server & CLI proxy
+  console.error(`contextplane (alias: ctxplane) — Local-first MCP server & CLI proxy
 
 Usage:
-  context-gatekeeper-mcp [--root <dir>] [--db <path>]         Start MCP stdio server
-  context-gatekeeper-mcp run <command...>                     Run command & print compact summary
-  context-gatekeeper-mcp fetch <artifact_id> [--query <q>] [--range <a..b>] [--context <n>] [--max-lines <n>] [--cursor <cursor>]
-  context-gatekeeper-mcp stats [--all] [--days <n>] [--rule <name>] [--limit <n>] [--json] [--suggestions] [--prune]
-  context-gatekeeper-mcp hook pre-tool-use                    Selective PreToolUse stdin/stdout JSON hook
-  context-gatekeeper-mcp hook test <command...>              Preview the PreToolUse hook decision
+  contextplane [--root <dir>] [--db <path>]  Start MCP stdio server
+  contextplane run <command...>             Run command & print compact summary
+  contextplane fetch <artifact_id> [--query <q>] [--range <a..b>] [--context <n>] [--max-lines <n>] [--cursor <cursor>]
+  contextplane stats [--all] [--days <n>] [--rule <name>] [--limit <n>] [--json] [--suggestions] [--prune]
+  contextplane hook pre-tool-use            Selective PreToolUse stdin/stdout JSON hook
+  contextplane hook test <command...>       Preview the PreToolUse hook decision
 `);
 }
 

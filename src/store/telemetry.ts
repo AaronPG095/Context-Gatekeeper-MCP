@@ -351,7 +351,7 @@ export class TelemetryStore {
 }
 
 /**
- * Lists all `.db` files inside the Context Gatekeeper cache directory.
+ * Lists all `.db` files inside the ContextPlane cache directory.
  */
 export function listCacheDbPaths(cacheDir: string = getCacheDir()): string[] {
   if (!existsSync(cacheDir)) return [];
@@ -595,11 +595,11 @@ export function formatStatsReport(summary: AggregateStatsSummary): string {
   const inactiveNote = inactiveCount > 0 ? `, ${inactiveCount} inactive DB(s)` : '';
 
   if (summary.calls === 0) {
-    return `Context Gatekeeper Stats: 0 recorded tool calls yet${inactiveNote}.`;
+    return `ContextPlane Stats: 0 recorded tool calls yet${inactiveNote}.`;
   }
 
   const lines: string[] = [
-    `Context Gatekeeper Stats (${activeCount} active repo${activeCount === 1 ? '' : 's'}${inactiveNote}, ${summary.calls} calls)`,
+    `ContextPlane Stats (${activeCount} active repo${activeCount === 1 ? '' : 's'}${inactiveNote}, ${summary.calls} calls)`,
     `Overall: ~${summary.baselineTokens.toLocaleString('en-US')} -> ~${summary.returnedTokens.toLocaleString('en-US')} estimated tokens (net savings ~${summary.savedTokens.toLocaleString('en-US')}, ${summary.savedPct}%)`,
   ];
   if (summary.legacyCalls > 0) {

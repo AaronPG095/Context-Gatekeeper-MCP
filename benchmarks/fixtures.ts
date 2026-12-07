@@ -43,7 +43,7 @@ export function createDotnetBuildFixture(): BenchmarkFixture {
 
   return {
     name: 'dotnet build (verbose + 2 errors + 20 warnings)',
-    command: 'dotnet build ContextGatekeeper.sln',
+    command: 'dotnet build ContextPlane.sln',
     exitCode: 1,
     lines: toLines(rows.join('\n')),
     requiredSubstrings: ['CS1002', 'CS0246', 'CS0168', 'Build FAILED'],
@@ -53,7 +53,7 @@ export function createDotnetBuildFixture(): BenchmarkFixture {
 export function createVitestFixture(): BenchmarkFixture {
   const rows: string[] = [
     '',
-    ' RUN  v3.1.4 C:/repo/Context-Gatekeeper-MCP',
+    ' RUN  v3.1.4 C:/repo/ContextPlane',
     '',
   ];
   for (let f = 1; f <= 8; f += 1) {

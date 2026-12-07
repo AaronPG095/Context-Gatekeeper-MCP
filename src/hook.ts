@@ -9,7 +9,8 @@ function getHookRewrite(command: string) {
   if (!builtinRule) {
     if (!isStandaloneHookCommand(command)) return undefined;
     const lower = trimmed.toLowerCase();
-    const prefixes = process.env.CGK_HOOK_ALLOWLIST?.split(',') ?? [];
+    const allowlist = process.env.CONTEXTPLANE_HOOK_ALLOWLIST ?? process.env.CGK_HOOK_ALLOWLIST;
+    const prefixes = allowlist?.split(',') ?? [];
     const allowed = prefixes.some((entry) => {
       const prefix = entry.trim().toLowerCase();
       return prefix.length > 0
@@ -21,7 +22,7 @@ function getHookRewrite(command: string) {
 
   return {
     rule: builtinRule ?? selectRule(trimmed),
-    command: `context-gatekeeper-mcp run ${trimmed}`,
+    command: `contextplane run ${trimmed}`,
   };
 }
 
@@ -76,7 +77,7 @@ export function handlePreToolUseHook(rawStdin: string): string | null {
   });
 }
 
-/** Reads stdin for `context-gatekeeper-mcp hook pre-tool-use` and writes rewrite JSON if matched. */
+/** Reads stdin for `contextplane hook pre-tool-use` and writes rewrite JSON if matched. */
 export async function runPreToolUseHookCli(): Promise<void> {
   const raw = readFileSync(0, 'utf8');
   const output = handlePreToolUseHook(raw);

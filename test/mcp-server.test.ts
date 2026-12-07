@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -40,7 +40,7 @@ describe('MCP stdio server & CLI proxy E2E', () => {
       ].join('\n'),
     );
 
-    const dbPath = join(dir, '.context-gatekeeper', 'index.db');
+    const dbPath = join(dir, '.contextplane', 'index.db');
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [CLI_PATH, '--root', dir, '--db', dbPath],
@@ -56,6 +56,7 @@ describe('MCP stdio server & CLI proxy E2E', () => {
 
     const client = new Client({ name: 'cgk-test-client', version: '0.1.0' });
     await client.connect(transport);
+    expect(client.getServerVersion()?.name).toBe('contextplane');
 
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
@@ -181,7 +182,7 @@ describe('MCP stdio server & CLI proxy E2E', () => {
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [CLI_PATH, '--root', dirA],
-      env: { ...(process.env as Record<string, string>), CGK_CACHE_DIR: cacheDir },
+      env: { ...(process.env as Record<string, string>), CONTEXTPLANE_CACHE_DIR: cacheDir },
       stderr: 'pipe',
     });
     transports.push(transport);
@@ -210,8 +211,10 @@ describe('MCP stdio server & CLI proxy E2E', () => {
     });
     expect((refsB.content as Array<{ text: string }>)[0].text).toContain('src/calc.ts:L5');
 
-    // Neither repo gets a .context-gatekeeper folder (OS cache dir is used).
-    expect(existsSync(join(dirA, '.context-gatekeeper'))).toBe(false);
-    expect(existsSync(join(dirB, '.context-gatekeeper'))).toBe(false);
+    expect(readdirSync(cacheDir).filter((file) => file.endsWith('.db'))).toHaveLength(2);
+    for (const root of [dirA, dirB]) {
+      expect(existsSync(join(root, '.contextplane'))).toBe(false);
+      expect(existsSync(join(root, '.context-gatekeeper'))).toBe(false);
+    }
   }, 15_000);
 });
