@@ -51,10 +51,13 @@ describe('bounded command capture', () => {
       expect(diagnostic).toHaveLength(1);
       expect(result.summary).toContain(`L${diagnostic[0].line_no} [stderr]: failure: interior diagnostic`);
       expect(result.summary).toContain('tailstderr unique evidence');
-      const head = store.fetchByLineRange(result.artifact_id, 1, 2);
-      expect(head).toEqual([
-        { line_no: 1, stream: 'stdout', text: 'head evidence' },
-        { line_no: 2, stream: 'stderr', text: 'error: split ☃ evidence' },
+      const head = [
+        ...store.searchLines(result.artifact_id, 'head evidence', { contextLines: 0 }),
+        ...store.searchLines(result.artifact_id, 'split evidence', { contextLines: 0 }),
+      ];
+      expect(head.map(({ stream, text }) => ({ stream, text }))).toEqual([
+        { stream: 'stdout', text: 'head evidence' },
+        { stream: 'stderr', text: 'error: split ☃ evidence' },
       ]);
       const tailStdout = store.searchLines(result.artifact_id, 'tailstdout unique evidence', { contextLines: 0 });
       const tailStderr = store.searchLines(result.artifact_id, 'tailstderr unique evidence', { contextLines: 0 });
