@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { buildSafeFtsQuery } from './artifacts.js';
+import { withTransaction } from './db.js';
 
 export const AST_INDEX_VERSION = 1;
 
@@ -65,6 +66,12 @@ export interface UpsertFileIndexInput {
   refs: SymbolRefInput[];
 }
 
+interface IndexChanges {
+  files?: UpsertFileIndexInput[];
+  mtimes?: Array<{ relPath: string; mtimeMs: number }>;
+  seenPaths?: Set<string>;
+}
+
 export interface SymbolSearchHit {
   rel_path: string;
   qualified_name: string;
@@ -102,6 +109,44 @@ export function normalizeRelPath(p: string): string {
 export class SymbolStore {
   constructor(private readonly db: DatabaseSync) {}
 
+  readSnapshot<T>(read: () => T): T {
+    return withTransaction(this.db, 'read', read);
+  }
+
+  getGeneration(): number {
+    const row = this.db.prepare("SELECT value FROM meta WHERE key = 'ast_generation'").get();
+    return Number(row?.value ?? 0);
+  }
+
+  commitSnapshot(expectedGeneration: number, changes: IndexChanges): number {
+    return this.writeSnapshot(changes, expectedGeneration);
+  }
+
+  private writeSnapshot({ files = [], mtimes = [], seenPaths }: IndexChanges, expected?: number): number {
+    return withTransaction(this.db, 'write', () => {
+      const generation = this.getGeneration();
+      if (expected !== undefined && generation !== expected) {
+        throw new Error('AST snapshot changed during refresh. Retry the request.');
+      }
+
+      for (const file of files) this.writeFileIndex(file);
+      for (const { relPath, mtimeMs } of mtimes) {
+        this.db.prepare('UPDATE files SET mtime_ms = ?, indexed_at = ? WHERE rel_path = ?')
+          .run(mtimeMs, Date.now(), normalizeRelPath(relPath));
+      }
+      const deleted = seenPaths ? this.listFilePaths().filter((path) => !seenPaths.has(path)) : [];
+      if (deleted.length > 0) {
+        const remove = this.db.prepare('DELETE FROM files WHERE rel_path = ?');
+        for (const path of deleted) remove.run(path);
+      }
+      if (files.length || mtimes.length || deleted.length) {
+        this.db.prepare("UPDATE meta SET value = ? WHERE key = 'ast_generation'")
+          .run(String(generation + 1));
+      }
+      return deleted.length;
+    });
+  }
+
   getFileMeta(relPath: string): FileRecord | undefined {
     const norm = normalizeRelPath(relPath);
     return this.db
@@ -117,13 +162,14 @@ export class SymbolStore {
   }
 
   touchFileMtime(relPath: string, mtimeMs: number): void {
-    const norm = normalizeRelPath(relPath);
-    this.db
-      .prepare('UPDATE files SET mtime_ms = ?, indexed_at = ? WHERE rel_path = ?')
-      .run(mtimeMs, Date.now(), norm);
+    this.writeSnapshot({ mtimes: [{ relPath, mtimeMs }] });
   }
 
   upsertFileIndex(input: UpsertFileIndexInput): void {
+    this.writeSnapshot({ files: [input] });
+  }
+
+  private writeFileIndex(input: UpsertFileIndexInput): void {
     const relPath = normalizeRelPath(input.relPath);
     const now = Date.now();
 
@@ -153,75 +199,54 @@ export class SymbolStore {
       VALUES (?, ?, ?, ?, ?)
     `);
 
-    this.db.exec('BEGIN');
-    try {
-      const fileRow = upsertFile.get(
-        relPath,
-        input.lang,
-        input.sha256,
-        input.mtimeMs,
-        input.lineCount,
-        now,
-        AST_INDEX_VERSION,
-      ) as { id: number };
-      const fileId = fileRow.id;
+    const fileRow = upsertFile.get(
+      relPath,
+      input.lang,
+      input.sha256,
+      input.mtimeMs,
+      input.lineCount,
+      now,
+      AST_INDEX_VERSION,
+    ) as { id: number };
+    const fileId = fileRow.id;
 
-      deleteSymbols.run(fileId);
-      deleteRefs.run(fileId);
+    deleteSymbols.run(fileId);
+    deleteRefs.run(fileId);
 
-      const idByQualified = new Map<string, number>();
-      for (const sym of input.symbols) {
-        const parentId = sym.parentQualifiedName
-          ? (idByQualified.get(sym.parentQualifiedName) ?? null)
-          : null;
-        const info = insertSymbol.run(
-          fileId,
-          sym.name,
-          sym.qualifiedName,
-          sym.kind,
-          sym.signature,
-          sym.docstring ?? '',
-          sym.isExported ? 1 : 0,
-          sym.startLine,
-          sym.endLine,
-          parentId,
-        );
-        idByQualified.set(sym.qualifiedName, Number(info.lastInsertRowid));
-      }
+    const idByQualified = new Map<string, number>();
+    for (const sym of input.symbols) {
+      const parentId = sym.parentQualifiedName
+        ? (idByQualified.get(sym.parentQualifiedName) ?? null)
+        : null;
+      const info = insertSymbol.run(
+        fileId,
+        sym.name,
+        sym.qualifiedName,
+        sym.kind,
+        sym.signature,
+        sym.docstring ?? '',
+        sym.isExported ? 1 : 0,
+        sym.startLine,
+        sym.endLine,
+        parentId,
+      );
+      idByQualified.set(sym.qualifiedName, Number(info.lastInsertRowid));
+    }
 
-      for (const ref of input.refs) {
-        insertRef.run(fileId, ref.symbolName, ref.lineNo, ref.colNo, ref.snippet);
-      }
-
-      this.db.exec('COMMIT');
-    } catch (err) {
-      this.db.exec('ROLLBACK');
-      throw err;
+    for (const ref of input.refs) {
+      insertRef.run(fileId, ref.symbolName, ref.lineNo, ref.colNo, ref.snippet);
     }
   }
 
   pruneDeletedFiles(existingRelPaths: Set<string>): number {
-    const existing = this.listFilePaths();
-    const deleteStmt = this.db.prepare('DELETE FROM files WHERE rel_path = ?');
-    let pruned = 0;
-
-    this.db.exec('BEGIN');
-    try {
-      for (const rel of existing) {
-        if (!existingRelPaths.has(rel)) {
-          deleteStmt.run(rel);
-          pruned += 1;
-        }
-      }
-      this.db.exec('COMMIT');
-    } catch (err) {
-      this.db.exec('ROLLBACK');
-      throw err;
-    }
-    return pruned;
+    return this.writeSnapshot({ seenPaths: existingRelPaths });
   }
 
   getRepoMapEntries(pathPrefix?: string): RepoMapFileEntry[] {
+    return this.readSnapshot(() => this.queryRepoMapEntries(pathPrefix));
+  }
+
+  private queryRepoMapEntries(pathPrefix?: string): RepoMapFileEntry[] {
     const normPrefix = pathPrefix ? normalizeRelPath(pathPrefix) : '';
     const escapedPrefix = normPrefix.replace(/[\\%_]/g, (m) => `\\${m}`);
     const fileRows = (

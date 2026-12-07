@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
-import { AST_INDEX_VERSION, normalizeRelPath, type SymbolStore } from '../store/symbols.js';
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
+import { AST_INDEX_VERSION, normalizeRelPath, type SymbolStore, type UpsertFileIndexInput } from '../store/symbols.js';
 import { extractFileAst, extractMarkdown, extractPowerShell, extractXaml } from './extract.js';
 import { detectLanguage, getParserForLang, type SupportedLang } from './parser.js';
 import type Parser from 'web-tree-sitter';
@@ -66,18 +66,58 @@ function isIgnored(relPath: string, isDir: boolean, rules: GitignoreRule[]): boo
   return false;
 }
 
-/**
- * Incrementally indexes all supported source files under `rootDir` into `store`,
- * skipping unchanged files by `mtime_ms` / `sha256` and pruning deleted files.
- */
-export async function indexWorkspace(
+interface SourcePath {
+  relPath: string;
+  lang: SupportedLang;
+}
+
+function* walkSources(rootDir: string, dir: string, rules: GitignoreRule[]): Generator<SourcePath> {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = join(dir, entry.name);
+    const relPath = normalizeRelPath(relative(rootDir, fullPath));
+    if (entry.isDirectory()) {
+      if (!DEFAULT_IGNORED_DIRS.has(entry.name) && !isIgnored(relPath, true, rules)) {
+        yield* walkSources(rootDir, fullPath, rules);
+      }
+    } else if (entry.isFile() && !isIgnored(relPath, false, rules)) {
+      const lang = detectLanguage(entry.name);
+      if (lang) yield { relPath, lang };
+    }
+  }
+}
+
+/** Index supported files as one snapshot, reusing ASTs for unchanged content. */
+export async function indexWorkspace(store: SymbolStore, rootDir: string): Promise<IndexStats> {
+  return refreshIndex(store, rootDir, walkSources(rootDir, rootDir, compileGitignore(rootDir)), true);
+}
+
+/** Refresh one previously indexed file without pruning or scanning its neighbors. */
+export async function indexFile(store: SymbolStore, rootDir: string, relPath: string): Promise<void> {
+  const file = normalizeRelPath(relPath);
+  const rootedPath = normalizeRelPath(relative(rootDir, resolve(rootDir, file)));
+  const lang = detectLanguage(file);
+  if (!lang || rootedPath !== file || rootedPath.startsWith('../') || !store.getFileMeta(file)) {
+    throw new Error(`Cannot refresh "${file}".`);
+  }
+  let current = rootDir;
+  for (const component of file.split('/')) {
+    current = join(current, component);
+    if (lstatSync(current).isSymbolicLink()) throw new Error(`Cannot refresh symlink "${file}".`);
+  }
+  await refreshIndex(store, rootDir, [{ relPath: file, lang }], false);
+}
+
+async function refreshIndex(
   store: SymbolStore,
   rootDir: string,
+  paths: Iterable<SourcePath>,
+  prune: boolean,
 ): Promise<IndexStats> {
-  const ignoreRules = compileGitignore(rootDir);
+  const generation = store.getGeneration();
   const seenPaths = new Set<string>();
   const parsers = new Map<SupportedLang, Parser>();
-  let indexed = 0;
+  const files: UpsertFileIndexInput[] = [];
+  const mtimes: Array<{ relPath: string; mtimeMs: number }> = [];
   let skipped = 0;
 
   const getCachedParser = async (lang: SupportedLang): Promise<Parser> => {
@@ -89,46 +129,21 @@ export async function indexWorkspace(
     return p;
   };
 
-  const walk = async (dir: string) => {
-    const entries = readdirSync(dir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (entry.isSymbolicLink()) continue;
-      const fullPath = join(dir, entry.name);
-      const relPath = normalizeRelPath(relative(rootDir, fullPath));
-
-      if (entry.isDirectory()) {
-        if (DEFAULT_IGNORED_DIRS.has(entry.name)) continue;
-        if (isIgnored(relPath, true, ignoreRules)) continue;
-        await walk(fullPath);
-        continue;
-      }
-
-      if (!entry.isFile()) continue;
-      if (isIgnored(relPath, false, ignoreRules)) continue;
-
-      const lang = detectLanguage(entry.name);
-      if (!lang) continue;
-
+  try {
+    for (const { relPath, lang } of paths) {
       seenPaths.add(relPath);
-      const stat = statSync(fullPath);
-      const mtimeMs = Math.trunc(stat.mtimeMs);
+      const fullPath = join(rootDir, relPath);
+      const mtimeMs = Math.trunc(statSync(fullPath).mtimeMs);
       const existing = store.getFileMeta(relPath);
-
-      const currentIndex = existing?.ast_version === AST_INDEX_VERSION;
-      if (currentIndex && existing.mtime_ms === mtimeMs) {
+      const raw = readFileSync(fullPath);
+      const sha256 = createHash('sha256').update(raw).digest('hex');
+      if (existing?.ast_version === AST_INDEX_VERSION && existing.sha256 === sha256) {
+        if (existing.mtime_ms !== mtimeMs) mtimes.push({ relPath, mtimeMs });
         skipped += 1;
         continue;
       }
 
-      const source = readFileSync(fullPath, 'utf8');
-      const sha256 = createHash('sha256').update(source).digest('hex');
-
-      if (currentIndex && existing.sha256 === sha256) {
-        store.touchFileMtime(relPath, mtimeMs);
-        skipped += 1;
-        continue;
-      }
-
+      const source = raw.toString('utf8');
       let extracted;
       switch (lang) {
         case 'markdown':
@@ -144,7 +159,7 @@ export async function indexWorkspace(
           extracted = extractFileAst(lang, source, await getCachedParser(lang));
       }
 
-      store.upsertFileIndex({
+      files.push({
         relPath,
         lang,
         sha256,
@@ -153,23 +168,14 @@ export async function indexWorkspace(
         symbols: extracted.symbols,
         refs: extracted.refs,
       });
-      indexed += 1;
     }
-  };
-
-  try {
-    await walk(rootDir);
-    const pruned = store.pruneDeletedFiles(seenPaths);
-
-    return {
-      indexed,
-      skipped,
-      pruned,
-      totalFiles: seenPaths.size,
-    };
   } finally {
     for (const p of parsers.values()) {
       p.delete();
     }
   }
+  const pruned = store.commitSnapshot(generation, {
+    files, mtimes, seenPaths: prune ? seenPaths : undefined,
+  });
+  return { indexed: files.length, skipped, pruned, totalFiles: seenPaths.size };
 }

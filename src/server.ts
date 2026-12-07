@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { indexWorkspace } from './ast/indexer.js';
+import { WorkspaceIndex } from './ast/workspace-index.js';
 import { ArtifactStore } from './store/artifacts.js';
 import { getDefaultDbPath, openDatabase } from './store/db.js';
 import { SymbolStore } from './store/symbols.js';
@@ -13,7 +13,7 @@ import {
 } from './store/telemetry.js';
 import { fetchChunk } from './tools/fetch-chunk.js';
 import { findReferences } from './tools/find-references.js';
-import { readSymbols } from './tools/read-symbol.js';
+import { readSymbolsWithRefresh } from './tools/read-symbol.js';
 import { repoMap } from './tools/repo-map.js';
 import { runCompact } from './tools/run-compact.js';
 import { symbolOutline } from './tools/symbol-outline.js';
@@ -39,7 +39,7 @@ interface WorkspaceContext {
   artifactStore: ArtifactStore;
   symbolStore: SymbolStore;
   telemetryStore: TelemetryStore;
-  ensureIndexed: () => Promise<void>;
+  index: WorkspaceIndex;
 }
 
 function safeRecord(telemetry: TelemetryStore, input: RecordToolEventInput): void {
@@ -99,31 +99,13 @@ export function createGatekeeperServer(
     } catch {
       // Ignore metadata write failure.
     }
-    let lastIndexedAt = 0;
-    let inFlightIndex: Promise<void> | null = null;
-
-    const ensureIndexed = async (): Promise<void> => {
-      const now = Date.now();
-      if (now - lastIndexedAt < indexTtlMs) return;
-      if (!inFlightIndex) {
-        inFlightIndex = indexWorkspace(wsSymbolStore, wsRoot)
-          .then(() => {
-            lastIndexedAt = Date.now();
-          })
-          .finally(() => {
-            inFlightIndex = null;
-          });
-      }
-      await inFlightIndex;
-    };
-
     return {
       rootDir: wsRoot,
       db: wsDb,
       artifactStore: wsArtifactStore,
       symbolStore: wsSymbolStore,
       telemetryStore: wsTelemetryStore,
-      ensureIndexed,
+      index: new WorkspaceIndex(wsSymbolStore, wsRoot, indexTtlMs),
     };
   };
 
@@ -253,7 +235,7 @@ export function createGatekeeperServer(
     async ({ path, depth, limit, query, root }) => {
       const started = Date.now();
       const ws = getWorkspace(root);
-      await ws.ensureIndexed();
+      await ws.index.ensureIndexed();
       const res = repoMap(ws.symbolStore, { path, depth, limit, query, rootDir: ws.rootDir });
       safeRecord(ws.telemetryStore, {
         tool: 'repo_map',
@@ -280,8 +262,8 @@ export function createGatekeeperServer(
     async ({ file, root, limit, query }) => {
       const started = Date.now();
       const ws = getWorkspace(root);
-      await ws.ensureIndexed();
-      const res = symbolOutline(ws.symbolStore, { file, limit, query });
+      await ws.index.ensureIndexed();
+      const res = ws.symbolStore.readSnapshot(() => symbolOutline(ws.symbolStore, { file, limit, query }));
       safeRecord(ws.telemetryStore, {
         tool: 'symbol_outline',
         target: res.file,
@@ -313,14 +295,14 @@ export function createGatekeeperServer(
         throw new Error('Provide "symbol" or "symbols".');
       }
       const ws = getWorkspace(root);
-      await ws.ensureIndexed();
-      const res = readSymbols(ws.symbolStore, {
+      await ws.index.ensureIndexed();
+      const res = await readSymbolsWithRefresh(ws.symbolStore, {
         rootDir: ws.rootDir,
         file,
         symbols: targets,
         includeDeps: include_deps,
         cursor,
-      });
+      }, (target) => ws.index.refreshFile(target));
       const { text } = res;
       safeRecord(ws.telemetryStore, {
         tool: 'read_symbol',
@@ -348,7 +330,7 @@ export function createGatekeeperServer(
     async ({ symbol, limit, root }) => {
       const started = Date.now();
       const ws = getWorkspace(root);
-      await ws.ensureIndexed();
+      await ws.index.ensureIndexed();
       const res = findReferences(ws.symbolStore, { symbol, limit });
       safeRecord(ws.telemetryStore, {
         tool: 'find_references',

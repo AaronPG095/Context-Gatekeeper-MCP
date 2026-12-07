@@ -125,6 +125,8 @@ CREATE TABLE IF NOT EXISTS meta (
   value TEXT NOT NULL
 );
 
+INSERT OR IGNORE INTO meta (key, value) VALUES ('ast_generation', '0');
+
 CREATE TABLE IF NOT EXISTS tool_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tool TEXT NOT NULL,
@@ -168,6 +170,19 @@ END;
  * Opens (and initializes if needed) the Context Gatekeeper SQLite database
  * using Node's built-in `node:sqlite` (`DatabaseSync`) with FTS5 enabled.
  */
+export function withTransaction<T>(db: DatabaseSync, mode: 'read' | 'write', run: () => T): T {
+  const isWrite = mode === 'write';
+  db.exec(isWrite ? 'BEGIN IMMEDIATE' : 'SAVEPOINT ast_read');
+  try {
+    const result = run();
+    db.exec(isWrite ? 'COMMIT' : 'RELEASE ast_read');
+    return result;
+  } catch (error) {
+    db.exec(isWrite ? 'ROLLBACK' : 'ROLLBACK TO ast_read; RELEASE ast_read');
+    throw error;
+  }
+}
+
 export function openDatabase(dbPath: string = getDefaultDbPath()): DatabaseSync {
   const isMemory = dbPath === ':memory:' || dbPath.startsWith('file::memory:');
   if (!isMemory) {
