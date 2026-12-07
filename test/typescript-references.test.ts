@@ -174,6 +174,39 @@ describe('TypeScript declaration references', () => {
     expect(refs('relocated.ts', 'current')).toEqual(['caller.ts:L2']);
   });
 
+  it('resolves namespace re-exports and respects function and static-block var boundaries', async () => {
+    write({
+      'core.ts': [
+        'export function* paint() {}',
+        'export interface Palette {}',
+        'export declare function factory(): Palette;',
+        'export default class {}',
+      ].join('\n'),
+      'barrel.ts': 'export * as api from "./core";',
+      'public.ts': 'export * as layer from "./barrel";',
+      'caller.ts': [
+        'import { paint, factory } from "./core";',
+        'import { layer } from "./public";',
+        'layer.api.paint();',
+        'new layer.api.default();',
+        'function demo(input = paint()) { var paint = () => {}; paint(); }',
+        'class Scoped { static { var paint = () => {}; paint(); } }',
+        'paint();',
+        String.raw`{ const p\u0061int = () => {}; paint(); }`,
+        String.raw`p\u{61}int();`,
+        'factory();',
+        'type Choice = layer.api.Palette;',
+      ].join('\n'),
+    });
+    await indexWorkspace(store, root);
+    expect(refs('core.ts', 'paint')).toEqual([
+      'caller.ts:L3', 'caller.ts:L5', 'caller.ts:L7', 'caller.ts:L9',
+    ]);
+    expect(refs('core.ts', 'default')).toEqual(['caller.ts:L4']);
+    expect(refs('core.ts', 'factory')).toEqual(['caller.ts:L10']);
+    expect(refs('core.ts', 'Palette')).toEqual(['caller.ts:L11', 'core.ts:L3']);
+  });
+
   it('uses declaration identity and source spans for dependencies and preserves non-TS lookup', async () => {
     write({
       'a.ts': 'export function Shared() {}\nexport interface Form {}',
