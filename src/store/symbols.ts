@@ -5,6 +5,7 @@ import {
 import { isTypeScript, type TypeScriptExports, type TypeScriptTarget } from '../ast/typescript-bindings.js';
 import { buildSafeFtsQuery } from './artifacts.js';
 import { withTransaction } from './db.js';
+import { hybridSearch } from './semantic.js';
 
 const STATIC_BINDING_INDEX_VERSION = 4;
 export const AST_INDEX_VERSION = 7;
@@ -156,7 +157,7 @@ export function normalizeRelPath(p: string): string {
  * Persists and queries AST-extracted files, symbols, and references in SQLite.
  */
 export class SymbolStore {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: DatabaseSync, private readonly hybrid = false) {}
 
   readSnapshot<T>(read: () => T): T {
     return withTransaction(this.db, 'read', read);
@@ -658,6 +659,11 @@ export class SymbolStore {
       ? 'AND (f.rel_path = ? OR substr(f.rel_path, 1, length(?)) = ?)'
       : '';
     const scopeParams = prefix ? [prefix, `${prefix}/`, `${prefix}/`] : [];
+
+    if (this.hybrid) {
+      const hits = hybridSearch(this.db, trimmed, max, scope, scopeParams);
+      if (hits.length > 0) return hits;
+    }
 
     if (ftsQuery) {
       // The symbol tokenizer preserves dots for qualified names. Prefix

@@ -119,6 +119,16 @@ contextplane --root . index --lsp -- /path/to/language-server --stdio
 
 `--lsp` starts the explicitly supplied, already installed server via stdio. It queries unresolved AST sites for definitions and records a result when it identifies a single declaration in the workspace index. The session is bounded to five seconds and 256 requests for definitions. The index keeps its AST results if the language server is unavailable or returns ambiguous locations. Run the command again after source changes to refresh the compiler data. Use the same `--root` and `--db` when querying the index.
 
+### Hybrid symbol search
+
+Set `CONTEXTPLANE_SEMANTIC=1` in the stdio server or shared daemon environment to enable hybrid `repo_map` queries. The first query in a path scope caches local embeddings of indexed symbol names, signatures, and docstrings. The encoder splits identifiers and groups common code-search synonyms, so a query such as `delete credentials` can surface `removeCredentials`. The ranking combines cosine similarity and SQLite FTS5 BM25 with Reciprocal Rank Fusion. This lightweight encoder needs no model download, API key, or network access. The default continues to use the existing FTS5 symbol search.
+
+### Session context ledger
+
+`contextplane ledger` shows the latest recorded session for the selected repository as compact Markdown. Use `--session <id>` to select a session, `--all` to include caches from other repositories, or `--json` for the versioned export. Both formats show session, tool, and compressor-rule totals, estimated token savings (UTF-16 characters divided by four), and retained artifacts touched by those tools. Use the export alongside TokenHUD measurements to compare ContextPlane's estimated savings with observed usage.
+
+Each MCP connection gets a session ID. Set `CONTEXTPLANE_SESSION_ID` in a stdio server, CLI `run` or `fetch`, and the ledger reader to correlate multiple processes under a known ID. Shared-daemon connections each get a generated ID. For a known session spanning workspaces, run `contextplane ledger --session <id> --all --json`.
+
 ### Command capture limits
 
 The CLI `run` command and MCP `run_compact` keep up to 1 MiB of normalized output or 8,192 lines in memory, whichever threshold is reached first. Larger captures spill to the OS temporary directory. They return a sampled summary with original line numbers, while `fetch_chunk` can retrieve all stored lines. The artifact becomes available after its lines and search index commit together.

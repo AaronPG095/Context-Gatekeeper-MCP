@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -14,6 +15,7 @@ import { z } from 'zod';
 import { WorkspaceIndex } from './ast/workspace-index.js';
 import { ArtifactStore } from './store/artifacts.js';
 import { getDefaultDbPath, openDatabase } from './store/db.js';
+import { newSessionId } from './store/ledger.js';
 import { SymbolStore } from './store/symbols.js';
 import {
   type RecordToolEventInput,
@@ -32,6 +34,8 @@ export interface GatekeeperServerOptions {
   dbPath?: string;
   indexTtlMs?: number;
   watch?: boolean;
+  hybridSearch?: boolean;
+  sessionId?: string;
 }
 
 export interface GatekeeperServerInstance {
@@ -91,14 +95,6 @@ function reportProgress(
   }));
 }
 
-function safeRecord(telemetry: TelemetryStore, input: RecordToolEventInput): void {
-  try {
-    telemetry.recordEvent(input);
-  } catch {
-    // Telemetry must never break tool execution.
-  }
-}
-
 function safeFileChars(rootDir: string, relFile: string, fallback: number): number {
   try {
     const file = resolve(rootDir, relFile);
@@ -118,7 +114,7 @@ function readPackageVersion(): string {
       // Try the next package location if this one cannot be read or parsed.
     }
   }
-  return '1.9.0';
+  return '2.0.0';
 }
 
 /**
@@ -131,6 +127,7 @@ export function createGatekeeperServer(
   const defaultRoot = resolve(options.rootDir ?? process.cwd());
   const defaultDbPath = options.dbPath ?? getDefaultDbPath(defaultRoot);
   const indexTtlMs = options.indexTtlMs ?? 5_000;
+  const hybrid = options.hybridSearch ?? ['1', 'true'].includes(process.env.CONTEXTPLANE_SEMANTIC ?? '');
 
   const db = openDatabase(defaultDbPath);
   const workspaces = new Map<string, WorkspaceContext>();
@@ -146,7 +143,7 @@ export function createGatekeeperServer(
     wsDbPath: string,
   ): WorkspaceContext => {
     const wsArtifactStore = new ArtifactStore(wsDb);
-    const wsSymbolStore = new SymbolStore(wsDb);
+    const wsSymbolStore = new SymbolStore(wsDb, hybrid);
     const wsTelemetryStore = new TelemetryStore(wsDb);
     try {
       wsTelemetryStore.setMeta('root_dir', wsRoot);
@@ -255,7 +252,7 @@ export function createGatekeeperServer(
       },
       getWorkspace: (root) => claim(() => getWorkspace(root)),
       resolveArtifactWorkspace: (id) => claim(() => resolveArtifactWorkspace(id)),
-    }, readOnly);
+    }, readOnly, primary ? options.sessionId?.trim() || newSessionId() : randomUUID());
     const release = () => releasing ??= (async () => {
       try {
         await Promise.allSettled(pending);
@@ -335,11 +332,18 @@ function registerSession({
   getWorkspace: (root?: string) => WorkspaceContext;
   resolveArtifactWorkspace: (artifactId: string) => WorkspaceContext;
   track: <T>(run: () => Promise<T>) => Promise<T>;
-}, readOnly: boolean): McpServer {
+}, readOnly: boolean, sessionId: string): McpServer {
   const server = new McpServer({
     name: 'contextplane',
     version: readPackageVersion(),
   });
+  const safeRecord = (telemetry: TelemetryStore, input: RecordToolEventInput): void => {
+    try {
+      telemetry.recordEvent({ ...input, sessionId });
+    } catch {
+      // Telemetry must never break tool execution.
+    }
+  };
 
   server.registerResource(
     'artifact',
@@ -574,12 +578,21 @@ function registerSession({
       },
     },
     ({ file, symbol, expected_hash, replacement, root }) => track(async () => {
+      const started = Date.now();
       const ws = getWorkspace(root);
       await ws.index.ensureIndexed();
       await editSymbol(ws.symbolStore, {
         rootDir: ws.rootDir, file, symbol, expectedHash: expected_hash, replacement,
       }, (target) => ws.index.refreshFile(target));
-      return { content: [{ type: 'text', text: `Edited ${file}: ${symbol}` }] };
+      const text = `Edited ${file}: ${symbol}`;
+      safeRecord(ws.telemetryStore, {
+        tool: 'edit_symbol',
+        target: `${file}#${symbol}`,
+        baselineChars: text.length,
+        returnedChars: text.length,
+        durationMs: Date.now() - started,
+      });
+      return { content: [{ type: 'text', text }] };
     }),
   );
 

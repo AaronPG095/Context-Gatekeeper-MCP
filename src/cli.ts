@@ -50,6 +50,7 @@ Usage:
   contextplane [--root <dir>] [--db <path>] impact <file> <symbol>
   contextplane [--root <dir>] [--db <path>] index [--scip <path>] [--lsp -- <command> [args...]]
   contextplane stats [--all] [--days <n>] [--rule <name>] [--limit <n>] [--json] [--suggestions] [--prune]
+  contextplane [--root <dir>] [--db <path>] ledger [--session <id>] [--all] [--json]
   contextplane [--root <dir>] rule test <rule-or-file> [--input <sample-file>] [--command <command>]
   contextplane hook pre-tool-use            Selective PreToolUse stdin/stdout JSON hook
   contextplane hook test <command...>       Preview the PreToolUse hook decision
@@ -231,6 +232,27 @@ async function runStatsCli(
   }
 }
 
+async function runLedgerCli(args: string[], rootDir: string, dbPath?: string): Promise<void> {
+  let sessionId: string | undefined;
+  let all = false;
+  let json = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--json') json = true;
+    else if (arg === '--all') all = true;
+    else if (arg === '--session' && sessionId === undefined && args[i + 1]?.trim() && !args[i + 1].startsWith('--')) {
+      sessionId = args[++i].trim();
+    } else {
+      throw new Error('Usage: contextplane [--root <dir>] [--db <path>] ledger [--session <id>] [--all] [--json]');
+    }
+  }
+  const [{ getDefaultDbPath }, { listCacheDbPaths }, { formatSessionLedger, readSessionLedger }] =
+    await Promise.all([import('./store/db.js'), import('./store/telemetry.js'), import('./store/ledger.js')]);
+  const paths = [dbPath ?? getDefaultDbPath(rootDir), ...(all ? listCacheDbPaths() : [])];
+  const ledger = readSessionLedger(paths, sessionId ?? (process.env.CONTEXTPLANE_SESSION_ID?.trim() || undefined));
+  console.log(json ? JSON.stringify(ledger, null, 2) : formatSessionLedger(ledger));
+}
+
 function quoteRunArg(arg: string): string {
   const isWindows = process.platform === 'win32';
   const plainArg = isWindows ? /^[\w./\\:@+=,-]+$/ : /^[\w./:@+=,-]+$/;
@@ -250,12 +272,14 @@ async function runCliProxy(
     { ArtifactStore },
     { getDefaultDbPath, openDatabase },
     { TelemetryStore },
+    { newSessionId },
     { fetchChunk },
     { runCompact },
   ] = await Promise.all([
     import('./store/artifacts.js'),
     import('./store/db.js'),
     import('./store/telemetry.js'),
+    import('./store/ledger.js'),
     import('./tools/fetch-chunk.js'),
     import('./tools/run-compact.js'),
   ]);
@@ -264,6 +288,7 @@ async function runCliProxy(
   const db = openDatabase(resolvedDb);
   const store = new ArtifactStore(db);
   const telemetry = new TelemetryStore(db);
+  const sessionId = newSessionId();
   try {
     telemetry.setMeta('root_dir', rootDir);
   } catch {
@@ -293,6 +318,7 @@ async function runCliProxy(
       try {
         telemetry.recordEvent({
           tool: 'run_compact',
+          sessionId,
           target: res.rule,
           artifactId: res.artifact_id,
           baselineChars: store.getArtifact(res.artifact_id)?.raw_chars ?? 0,
@@ -346,6 +372,7 @@ async function runCliProxy(
       try {
         telemetry.recordEvent({
           tool: 'fetch_chunk',
+          sessionId,
           target: res.mode,
           artifactId,
           baselineChars: 0,
@@ -376,6 +403,11 @@ async function main(): Promise<void> {
 
   if (sub === 'stats') {
     await runStatsCli(rest.slice(1), rootDir, dbPath);
+    return;
+  }
+
+  if (sub === 'ledger') {
+    await runLedgerCli(rest.slice(1), rootDir, dbPath);
     return;
   }
 
