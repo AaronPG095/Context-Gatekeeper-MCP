@@ -77,7 +77,7 @@ it.each([
         ]);
       } finally {
         await client.close();
-        instance.close();
+        await instance.close();
       }
 
       // Telemetry and rule attribution survive artifact eviction.

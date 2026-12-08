@@ -12,6 +12,7 @@ export interface TypeScriptExports {
   named: ExportEntry[];
   stars: Array<{ source: string; typeOnly: boolean }>;
   imports?: string[];
+  staticMethods?: Array<[classOffset: number, methods: Array<[name: string, methodOffset: number]>]>;
 }
 
 interface Scope {
@@ -29,6 +30,7 @@ const VALUE_DECLARATIONS = new Set([
 const DUAL_DECLARATIONS = new Set([
   'class_declaration', 'abstract_class_declaration', 'enum_declaration', 'internal_module',
 ]);
+const CLASS_DECLARATIONS = new Set(['class_declaration', 'abstract_class_declaration']);
 const FUNCTION_SCOPES = new Set([
   ...VALUE_DECLARATIONS, 'function_expression', 'generator_function', 'arrow_function',
   'method_definition', 'method_signature', 'abstract_method_signature', 'function_type',
@@ -242,7 +244,10 @@ function referenceSite(node: Node): { site: Node; space: Space; call?: boolean }
   if (site) return { site, space: 'value' };
 }
 
-function resolveSite(site: Node, space: Space, bindings: Scope) {
+function resolveSite(
+  site: Node, space: Space, bindings: Scope,
+  staticMethods: ReadonlyMap<number, ReadonlyMap<string, number>>,
+) {
   const members: string[] = [];
   while (true) {
     if (site.type === 'parenthesized_expression' || site.type === 'non_null_expression') {
@@ -260,6 +265,9 @@ function resolveSite(site: Node, space: Space, bindings: Scope) {
   if (site.type === 'identifier' || site.type === 'type_identifier') {
     const binding = lookup(bindings, space, bindingName(site));
     if (!members.length) return { name: site.text, resolved: target(binding, space) };
+    if (typeof binding === 'number' && space === 'value' && members.length === 1) {
+      return { name: members[0], resolved: staticMethods.get(binding)?.get(members[0]) ?? null };
+    }
     if (binding && typeof binding === 'object') {
       return { name: members[members.length - 1], resolved: { ...binding, space, members } };
     }
@@ -269,10 +277,31 @@ function resolveSite(site: Node, space: Space, bindings: Scope) {
 /** Match static call, constructor, JSX and type sites to lexical bindings before deleting the AST. */
 export function extractTypeScriptBindings(root: Node, lines: string[], refs: SymbolRefInput[]): TypeScriptExports {
   const moduleScope = scope(undefined, true);
+  const staticMethods = new Map<number, Map<string, number>>();
   const pending: Array<{ site: Node; space: Space; call?: boolean; bindings: Scope }> = [];
   const visit = (node: Node, outer: Scope) => {
     const name = field(node, 'name');
     const spaces = declarationSpaces(node);
+    const defaultClass = node.type === 'class' && node.parent?.type === 'export_statement' &&
+      field(node.parent, 'value')?.equals(node) && hasToken(node.parent, 'default');
+    const classOffset = defaultClass ? node.startIndex
+      : CLASS_DECLARATIONS.has(node.type) ? name?.startIndex : undefined;
+    if (classOffset !== undefined) {
+      const methods = new Map<string, number>();
+      const seen = new Set<string>();
+      for (const member of field(node, 'body')?.namedChildren ?? []) {
+        const memberName = field(member, 'name') ?? field(member, 'property');
+        if (memberName?.type !== 'property_identifier' || !hasToken(member, 'static') ||
+            member.type === 'method_signature') continue;
+        const key = bindingName(memberName);
+        if (seen.has(key)) methods.delete(key);
+        else if (member.type === 'method_definition' && !hasToken(member, 'get') && !hasToken(member, 'set')) {
+          methods.set(key, memberName.startIndex);
+        }
+        seen.add(key);
+      }
+      if (methods.size) staticMethods.set(classOffset, methods);
+    }
     if (name && node.type !== 'variable_declarator') {
       for (const space of spaces) declare(outer, space, name, name.startIndex);
     }
@@ -281,7 +310,7 @@ export function extractTypeScriptBindings(root: Node, lines: string[], refs: Sym
     const bindings = FUNCTION_SCOPES.has(node.type) || BLOCK_SCOPES.has(node.type)
       ? scope(outer, hoistsVar) : outer;
     if (name && ['function_expression', 'generator_function', 'class'].includes(node.type)) {
-      declare(bindings, 'value', name, null);
+      declare(bindings, 'value', name, classOffset ?? null);
       if (node.type === 'class') declare(bindings, 'type', name, null);
     }
     if (node.type === 'variable_declarator' || node.type === 'for_in_statement' && field(node, 'kind')) {
@@ -332,7 +361,7 @@ export function extractTypeScriptBindings(root: Node, lines: string[], refs: Sym
   const keyOf = (name: string, line: number, col: number) => JSON.stringify([name, line, col]);
   const bySite = new Map(refs.map((ref) => [keyOf(ref.symbolName, ref.lineNo, ref.colNo), ref]));
   for (const { site, space, call, bindings } of pending) {
-    const reference = resolveSite(site, space, bindings);
+    const reference = resolveSite(site, space, bindings, staticMethods);
     if (!reference || reference.resolved === null) continue;
     const lineNo = site.startPosition.row + 1;
     const colNo = site.startPosition.column + 1;
@@ -350,7 +379,11 @@ export function extractTypeScriptBindings(root: Node, lines: string[], refs: Sym
     ref.bindingOffset = site.startIndex;
     if (call) ref.callOffset = site.startIndex;
   }
-  return collectExports(root, moduleScope);
+  const exports = collectExports(root, moduleScope);
+  if (staticMethods.size) {
+    exports.staticMethods = [...staticMethods].map(([offset, methods]) => [offset, [...methods]]);
+  }
+  return exports;
 }
 
 interface IndexedModule {
@@ -387,6 +420,19 @@ export function createRelativeModuleResolver(typedPaths: ReadonlySet<string>, in
 
 export function createTypeScriptResolver(modules: Map<string, IndexedModule>, indexedPaths: ReadonlySet<string>) {
   const candidates = createRelativeModuleResolver(new Set(modules.keys()), indexedPaths);
+  const staticMethods = new Map<number, Map<string, number>>();
+  for (const { exports, declarations } of modules.values()) {
+    for (const [offset, entries] of exports.staticMethods ?? []) {
+      const classId = declarations.get(offset);
+      if (classId === undefined) continue;
+      const methods = new Map<string, number>();
+      for (const [name, methodOffset] of entries) {
+        const methodId = declarations.get(methodOffset);
+        if (methodId !== undefined) methods.set(name, methodId);
+      }
+      staticMethods.set(classId, methods);
+    }
+  }
 
   function resolve(from: string, binding: TypeScriptTarget, stack: Set<string>): Resolution {
     if (typeof binding === 'number') return modules.get(from)?.declarations.get(binding) ?? UNKNOWN;
@@ -396,8 +442,10 @@ export function createTypeScriptResolver(modules: Map<string, IndexedModule>, in
     if (!modules.has(path)) return UNKNOWN;
     let result: Resolution = binding.name ? resolveExport(path, binding.name, binding.space, stack) : path;
     for (const member of binding.members ?? []) {
-      if (typeof result !== 'string') return UNKNOWN;
-      result = resolveExport(result, member, binding.space, stack);
+      if (typeof result === 'string') result = resolveExport(result, member, binding.space, stack);
+      else if (typeof result === 'number' && binding.space === 'value') {
+        result = staticMethods.get(result)?.get(member) ?? UNKNOWN;
+      } else return UNKNOWN;
     }
     return result;
   }

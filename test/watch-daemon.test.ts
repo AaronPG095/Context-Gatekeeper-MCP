@@ -3,12 +3,14 @@ import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { indexWatchedPath, indexWorkspace } from '../src/ast/indexer.js';
 import type { startDaemon } from '../src/daemon/ipc.js';
+import type { createGatekeeperServer } from '../src/server.js';
 import { ArtifactStore } from '../src/store/artifacts.js';
-import { openDatabase } from '../src/store/db.js';
+import { getDefaultDbPath, openDatabase } from '../src/store/db.js';
 import { SymbolStore } from '../src/store/symbols.js';
 
 const cli = resolve('dist/src/cli.js');
@@ -71,6 +73,70 @@ it('enables background indexing via the stdio environment flag', async () => {
   } finally {
     await client.close();
     db.close();
+  }
+});
+
+it('releases a secondary watcher after its last client disconnects and closes the default workspace on shutdown', async () => {
+  const { createGatekeeperServer: create } = await import('../dist/src/server.js') as { createGatekeeperServer: typeof createGatekeeperServer };
+  const { WorkspaceIndex } = await import('../dist/src/ast/workspace-index.js');
+  const closeIndex = vi.spyOn(WorkspaceIndex.prototype, 'close');
+  const other = join(root, 'secondary');
+  mkdirSync(other);
+  vi.stubEnv('CONTEXTPLANE_CACHE_DIR', join(root, '.contextplane', 'cache'));
+  writeFileSync(join(other, 'main.ts'), 'export function first() {}');
+  const instance = create({ rootDir: root, dbPath, watch: true });
+  const clients: Client[] = [];
+  const connect = async (session: typeof instance.server) => {
+    const client = new Client({ name: 'watch-cleanup', version: '1' });
+    clients.push(client);
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await session.connect(serverTransport);
+    await client.connect(clientTransport);
+    return client;
+  };
+  const map = (client: Client, query: string) =>
+    client.callTool({ name: 'repo_map', arguments: { root: other, query } });
+  try {
+    const primary = await connect(instance.server);
+    const first = await connect(instance.createSession(true));
+    const second = await connect(instance.createSession(true));
+    expect((await map(first, 'first')).isError).toBeFalsy();
+    expect((await map(second, 'first')).isError).toBeFalsy();
+    const secondaryDb = openDatabase(getDefaultDbPath(other));
+    let uri: string;
+    try {
+      const saved = new ArtifactStore(secondaryDb).saveArtifact({
+        command: 'test', cwd: other, exitCode: 0, durationMs: 1, summaryText: '',
+        lines: [{ stream: 'stdout', text: 'persisted in secondary workspace' }],
+      });
+      uri = `artifact://${saved.id}`;
+    } finally {
+      secondaryDb.close();
+    }
+    await first.close();
+    expect(closeIndex).not.toHaveBeenCalled();
+    await second.close();
+    await expect.poll(() => closeIndex.mock.calls.length).toBe(1);
+    await closeIndex.mock.results[0].value;
+
+    writeFileSync(join(other, 'main.ts'), 'export function reopened() {}');
+    const reopened = await connect(instance.createSession(true));
+    expect((await reopened.listResources()).resources).toContainEqual(expect.objectContaining({ uri }));
+    expect((await reopened.readResource({ uri })).contents).toEqual([
+      { uri, mimeType: 'text/plain', text: 'persisted in secondary workspace\n' },
+    ]);
+    expect((await map(reopened, 'reopened')).content).toEqual([
+      expect.objectContaining({ text: expect.stringContaining('reopened') }),
+    ]);
+    await primary.close();
+    await expect.poll(() => closeIndex.mock.calls.length).toBe(3);
+    await instance.close();
+    expect(() => instance.db.prepare('SELECT 1')).toThrow();
+  } finally {
+    await Promise.all(clients.map((client) => client.close()));
+    await instance.close();
+    closeIndex.mockRestore();
+    vi.unstubAllEnvs();
   }
 });
 

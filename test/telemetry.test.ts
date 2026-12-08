@@ -406,7 +406,7 @@ describe('TelemetryStore and stats aggregation', () => {
       );
     } finally {
       await client.close();
-      instance.close();
+      await instance.close();
     }
 
     const cliPath = resolve('dist/src/cli.js');
@@ -541,7 +541,7 @@ describe('TelemetryStore and stats aggregation', () => {
         }
       } finally {
         await client.close();
-        instance.close();
+        await instance.close();
       }
 
       const otherDbPath = getDefaultDbPath(otherRepo);
