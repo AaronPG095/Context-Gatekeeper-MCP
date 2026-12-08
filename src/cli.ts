@@ -44,6 +44,7 @@ Usage:
   contextplane [--root <dir>] [--db <path>] [--watch]  Start MCP stdio server
   contextplane daemon [--root <dir>] [--db <path>] [--watch]  Start the shared query daemon
   contextplane --daemon [--root <dir>] [--db <path>]  Relay MCP stdio to the daemon
+  contextplane proxy [--shrink-schemas] -- <cmd> [args...]  Wrap an upstream MCP stdio server
   contextplane run <command...>             Run command & print compact summary
   contextplane fetch <artifact_id> [--query <q>] [--range <a..b>] [--context <n>] [--max-lines <n>] [--cursor <cursor>]
   contextplane [--root <dir>] [--db <path>] impact <file> <symbol>
@@ -372,6 +373,18 @@ async function main(): Promise<void> {
 
   if (sub === 'run' || sub === 'fetch') {
     await runCliProxy(sub, rest.slice(1), rootDir, dbPath);
+    return;
+  }
+
+  if (sub === 'proxy') {
+    const shrinkSchemas = rest[1] === '--shrink-schemas';
+    const separator = shrinkSchemas ? 2 : 1;
+    const [, command, ...args] = rest.slice(separator);
+    if (rest[separator] !== '--' || !command?.trim()) {
+      throw new Error('Usage: contextplane proxy [--shrink-schemas] -- <cmd> [args...]');
+    }
+    const { runMcpProxy } = await import('./proxy/mcp-proxy.js');
+    await runMcpProxy({ command, args, shrinkSchemas, rootDir, dbPath });
     return;
   }
 
