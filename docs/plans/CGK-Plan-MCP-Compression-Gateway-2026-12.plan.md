@@ -1,6 +1,6 @@
 ---
 title: Plan - Feature: Optional MCP-to-MCP Compression Gateway (v1.7)
-status: in-progress
+status: shipped
 agent: Codex
 targetVersion: "1.7"
 ticket: local://CGK:CGK-Plan-MCP-Compression-Gateway-2026-12
@@ -14,6 +14,7 @@ reviewSession: codex-v1.7-reviewer
 reviewProvenance: session-id
 baseBranch: main
 reviewFingerprint: f9d94ebfb345b00e40e8c29ce8069d0201c2d8f4d699af4e843f157904c171d7
+pr: https://github.com/AaronPG095/ContextPlane/pull/51
 ---
 
 ## Summary
