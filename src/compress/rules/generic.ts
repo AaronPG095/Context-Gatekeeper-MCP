@@ -5,41 +5,12 @@ const PROGRESS_NOISE_RE = /^(?:\s*(?:\d+%|\[\s*[#=>.\s]+\s*\]|downloading|resolv
 const GH_ACTIONS_PREFIX_RE =
   /^[^\t\n]+\t[^\t\n]+\t\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s?/;
 
-function tryFoldJsonArray(lines: OutputLine[], exitCode: number): string | null {
-  const joined = lines.map((l) => l.text).join('\n').trim();
-  if (!joined.startsWith('[') || !joined.endsWith(']')) return null;
-
-  try {
-    const parsed = JSON.parse(joined) as unknown;
-    if (!Array.isArray(parsed) || parsed.length <= 5) return null;
-
-    const first = parsed[0];
-    const keys =
-      first && typeof first === 'object' && !Array.isArray(first)
-        ? Object.keys(first as Record<string, unknown>).slice(0, 10)
-        : [];
-    const sample = JSON.stringify(first);
-    const trimmedSample = sample.length > 160 ? `${sample.slice(0, 157)}...` : sample;
-    return [
-      `[generic:json] exit=${exitCode} raw_lines=${lines.length}`,
-      `Folded JSON array: ${parsed.length} items${keys.length > 0 ? `, keys=[${keys.join(', ')}]` : ''}`,
-      `sample[0]: ${trimmedSample}`,
-      '(use fetch_chunk for full items)',
-    ].join('\n');
-  } catch {
-    return null;
-  }
-}
-
 /**
- * Generic fallback compressor: folds large JSON arrays, strips blank runs and
- * progress-bar noise, deduplicates consecutive identical lines, extracts
+ * Generic fallback compressor: strips blank runs and progress-bar noise,
+ * deduplicates consecutive identical lines, extracts
  * error-like lines with `L<n>` pointers, and keeps a compact head/tail preview.
  */
 export function compressGeneric(lines: OutputLine[], exitCode: number): string {
-  const jsonFolded = tryFoldJsonArray(lines, exitCode);
-  if (jsonFolded) return jsonFolded;
-
   const deduped: Array<{ lineNo: number; text: string; count: number }> = [];
   const errorLines: string[] = [];
   const stripGhPrefix =

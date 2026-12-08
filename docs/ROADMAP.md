@@ -58,7 +58,7 @@ See architecture blueprint: [Next-Era Architecture](architecture/CGK-Blueprint-N
 - [x] **Phase 3 (`v1.3`) — Personalized PageRank `repo_map` & Task-Focused Ranking:** Upgrade `repo_map` to Personalized PageRank over the file/symbol graph seeded by git changes or `focus_files[]`.
 - [x] **Phase 4 (`v1.4`) — Multi-Language Declaration Resolution:** Generalize `typescript-bindings.ts` into a pluggable `BindingResolver` for Python, Go, Rust, and C#.
 - [x] **Phase 5 (`v1.5`) — SQLite Call Graph & Blast-Radius Impact Analysis:** Add `symbol_calls` edges and recursive-CTE 2-hop impact + targeted-test mapping.
-- [ ] **Phase 6 (`v1.6`) — Declarative Extensible Compressor Rules & JSON Folding:** Support `.contextplane/rules.json`, built-in JSON/NDJSON structural folding, and `rule test` CLI.
+- [x] **Phase 6 (`v1.6`) — Declarative Extensible Compressor Rules & JSON Folding:** Support `.contextplane/rules.json`, built-in JSON/NDJSON structural folding, and `rule test` CLI.
 - [ ] **Phase 7 (`v1.7`) — Optional MCP-to-MCP Compression Gateway:** Add `contextplane proxy` to spill oversized upstream MCP payloads into FTS5 + optional `--shrink-schemas`.
 - [ ] **Phase 8 (`v1.8`) — Hash-Verified AST Symbol Editing (`edit_symbol`):** Add hash-verified symbol replacement primitive with immediate single-file re-indexing.
 - [ ] **Phase 9 (`v1.9`) — Optional Compiler-Grade Enrichment (SCIP & Passive LSP):** Add `index --scip` import and opt-in passive `--lsp` fallback for dynamic/ambiguous targets.
