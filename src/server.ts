@@ -118,7 +118,7 @@ function readPackageVersion(): string {
       // Try the next package location if this one cannot be read or parsed.
     }
   }
-  return '1.8.0';
+  return '1.9.0';
 }
 
 /**

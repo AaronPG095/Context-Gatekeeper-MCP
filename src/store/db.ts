@@ -143,6 +143,38 @@ CREATE TABLE IF NOT EXISTS symbol_calls (
 CREATE INDEX IF NOT EXISTS idx_symbol_calls_caller ON symbol_calls(caller_symbol_id);
 CREATE INDEX IF NOT EXISTS idx_symbol_calls_callee ON symbol_calls(callee_symbol_id, caller_symbol_id);
 
+CREATE TABLE IF NOT EXISTS scip_files (
+  file_id INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS scip_symbols (
+  file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  scip_id TEXT NOT NULL,
+  symbol_id INTEGER REFERENCES symbols(id) ON DELETE CASCADE,
+  added INTEGER NOT NULL,
+  PRIMARY KEY (file_id, scip_id)
+);
+CREATE TABLE IF NOT EXISTS scip_relationships (
+  file_id INTEGER NOT NULL,
+  source TEXT NOT NULL,
+  target TEXT NOT NULL,
+  reference INTEGER NOT NULL,
+  implementation INTEGER NOT NULL,
+  type_definition INTEGER NOT NULL,
+  definition INTEGER NOT NULL,
+  PRIMARY KEY (file_id, source, target),
+  FOREIGN KEY (file_id, source) REFERENCES scip_symbols(file_id, scip_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_scip_symbols_symbol ON scip_symbols(symbol_id);
+CREATE TABLE IF NOT EXISTS scip_overrides (
+  ast_ref_id INTEGER NOT NULL REFERENCES symbol_refs(id) ON DELETE CASCADE,
+  scip_ref_id INTEGER NOT NULL REFERENCES symbol_refs(id) ON DELETE CASCADE,
+  PRIMARY KEY (ast_ref_id, scip_ref_id)
+);
+CREATE INDEX IF NOT EXISTS idx_scip_overrides_scip_ref ON scip_overrides(scip_ref_id);
+CREATE TABLE IF NOT EXISTS lsp_targets (
+  ref_id INTEGER PRIMARY KEY REFERENCES symbol_refs(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -308,7 +340,16 @@ export function openDatabase(dbPath: string = getDefaultDbPath()): DatabaseSync 
     if (!hasColumn('symbol_refs', 'call_offset')) {
       db.exec('ALTER TABLE symbol_refs ADD COLUMN call_offset INTEGER;');
     }
+    if (!hasColumn('symbol_refs', 'callee_col')) {
+      db.exec('ALTER TABLE symbol_refs ADD COLUMN callee_col INTEGER;');
+    }
     db.exec(`
+      CREATE VIEW IF NOT EXISTS effective_symbol_refs AS
+        SELECT r.* FROM symbol_refs r
+        WHERE NOT EXISTS (
+          SELECT 1 FROM scip_overrides o JOIN symbol_refs compiler ON compiler.id = o.scip_ref_id
+          WHERE o.ast_ref_id = r.id AND compiler.target_symbol_id IS NOT NULL
+        );
       CREATE INDEX IF NOT EXISTS idx_symbol_refs_target ON symbol_refs(target_symbol_id);
       CREATE INDEX IF NOT EXISTS idx_symbol_refs_file_line ON symbol_refs(file_id, line_no);
       CREATE INDEX IF NOT EXISTS idx_symbol_refs_call ON symbol_refs(call_offset) WHERE call_offset IS NOT NULL;

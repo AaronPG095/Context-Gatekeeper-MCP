@@ -108,6 +108,17 @@ Pass the declaration's repository-relative path and symbol name. Use the qualifi
 
 The graph uses statically resolved calls in TypeScript, JavaScript, Python, Go, Rust, and C#. Dynamic dispatch and unresolved calls can leave gaps. Test files are recognized by conventional locations such as `tests/` or `__tests__/` and names such as `*.test.ts`, `*.spec.js`, `test_*.py`, and `*_test.go`.
 
+### Compiler-backed indexing
+
+```bash
+contextplane --root . index --scip ./index.scip
+contextplane --root . index --lsp -- /path/to/language-server --stdio
+```
+
+`--scip` accepts a SCIP protobuf index or its protobuf JSON representation (`.json`) for the current checkout. Importing again replaces the previous SCIP data in the workspace SQLite index. ContextPlane uses SCIP occurrence targets for references and adds call edges where the AST identifies the occurrence as a call.
+
+`--lsp` starts the explicitly supplied, already installed server via stdio. It queries unresolved AST sites for definitions and records a result when it identifies a single declaration in the workspace index. The session is bounded to five seconds and 256 requests for definitions. The index keeps its AST results if the language server is unavailable or returns ambiguous locations. Run the command again after source changes to refresh the compiler data. Use the same `--root` and `--db` when querying the index.
+
 ### Command capture limits
 
 The CLI `run` command and MCP `run_compact` keep up to 1 MiB of normalized output or 8,192 lines in memory, whichever threshold is reached first. Larger captures spill to the OS temporary directory. They return a sampled summary with original line numbers, while `fetch_chunk` can retrieve all stored lines. The artifact becomes available after its lines and search index commit together.

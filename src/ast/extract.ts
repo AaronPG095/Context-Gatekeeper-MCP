@@ -13,7 +13,7 @@ export interface ExtractedFileAst {
 }
 
 type SyntaxNode = Parser.SyntaxNode;
-type AddRef = (name: string | undefined, node: SyntaxNode) => void;
+type AddRef = (name: string | undefined, node: SyntaxNode, call?: boolean) => void;
 
 const GO_SYMBOLS = new Map([
   ['function_declaration', 'function'], ['method_declaration', 'method'],
@@ -79,18 +79,29 @@ export function extractFileAst(
     const refs: SymbolRefInput[] = [];
     const seenRefs = new Set<string>();
 
-    const addRef = (name: string | undefined, node: SyntaxNode) => {
-      if (!name || name.length <= 1 || IGNORE_REFS.has(name)) return;
+    const addRef: AddRef = (name, node, call) => {
+      if (!name) return;
+      const scopedOnly = name.length <= 1 || IGNORE_REFS.has(name);
+      if (scopedOnly && !call) return;
       const lineNo = node.startPosition.row + 1;
       const colNo = node.startPosition.column + 1;
       const key = `${name}:${lineNo}:${colNo}`;
       if (seenRefs.has(key)) return;
       seenRefs.add(key);
+      const callee = call
+        ? node.childForFieldName('property') ?? node.childForFieldName('attribute') ??
+          node.childForFieldName('name') ?? node.childForFieldName('field') ?? node
+        : undefined;
+      const calleeCol = callee?.startPosition.row === node.startPosition.row &&
+        /^[@$\p{L}_][$\p{L}\p{M}\p{N}_]*$/u.test(callee.text) ? callee.startPosition.column + 1 : undefined;
       refs.push({
         symbolName: name,
         lineNo,
         colNo,
         snippet: (lines[node.startPosition.row] ?? '').trim().slice(0, 160),
+        scopedOnly: scopedOnly || undefined,
+        callOffset: calleeCol === undefined ? undefined : node.startIndex,
+        calleeCol,
       });
     };
 
@@ -232,7 +243,7 @@ function walkTypeScript(
   parentQualified: string | undefined,
   parentExported: boolean,
   symbols: SymbolInput[],
-  addRef: (name: string | undefined, node: SyntaxNode) => void,
+  addRef: AddRef,
 ): void {
   const t = node.type;
 
@@ -364,7 +375,7 @@ function walkTypeScript(
         fn.type === 'member_expression'
           ? fn.childForFieldName('property')?.text
           : fn.text;
-      addRef(refName, fn);
+      addRef(refName, fn, true);
     }
   } else if (t === 'new_expression') {
     const ctor = node.childForFieldName('constructor');
@@ -373,7 +384,7 @@ function walkTypeScript(
         ctor.type === 'member_expression'
           ? ctor.childForFieldName('property')?.text
           : ctor.text;
-      addRef(refName, ctor);
+      addRef(refName, ctor, true);
     }
   } else if (t === 'type_identifier') {
     addRef(node.text, node);
@@ -391,7 +402,7 @@ function walkTypeScript(
 
 function walkTypeScriptRefsOnly(
   node: SyntaxNode,
-  addRef: (name: string | undefined, node: SyntaxNode) => void,
+  addRef: AddRef,
 ): void {
   const t = node.type;
   if (t === 'call_expression') {
@@ -401,7 +412,7 @@ function walkTypeScriptRefsOnly(
         fn.type === 'member_expression'
           ? fn.childForFieldName('property')?.text
           : fn.text;
-      addRef(refName, fn);
+      addRef(refName, fn, true);
     }
   } else if (t === 'new_expression') {
     const ctor = node.childForFieldName('constructor');
@@ -410,7 +421,7 @@ function walkTypeScriptRefsOnly(
         ctor.type === 'member_expression'
           ? ctor.childForFieldName('property')?.text
           : ctor.text;
-      addRef(refName, ctor);
+      addRef(refName, ctor, true);
     }
   } else if (t === 'type_identifier') {
     addRef(node.text, node);
@@ -440,7 +451,7 @@ function walkCSharp(
   lines: string[],
   parentQualified: string | undefined,
   symbols: SymbolInput[],
-  addRef: (name: string | undefined, node: SyntaxNode) => void,
+  addRef: AddRef,
 ): void {
   const t = node.type;
 
@@ -527,7 +538,7 @@ function walkCSharp(
         fn.type === 'member_access_expression'
           ? fn.childForFieldName('name')?.text
           : fn.text;
-      addRef(refName, fn);
+      addRef(refName, fn, true);
     }
   } else if (t === 'object_creation_expression') {
     const typeNode = node.childForFieldName('type');
@@ -543,7 +554,7 @@ function walkCSharp(
 
 function walkCSharpRefsOnly(
   node: SyntaxNode,
-  addRef: (name: string | undefined, node: SyntaxNode) => void,
+  addRef: AddRef,
 ): void {
   const t = node.type;
   if (t === 'invocation_expression') {
@@ -553,7 +564,7 @@ function walkCSharpRefsOnly(
         fn.type === 'member_access_expression'
           ? fn.childForFieldName('name')?.text
           : fn.text;
-      addRef(refName, fn);
+      addRef(refName, fn, true);
     }
   } else if (t === 'object_creation_expression') {
     const typeNode = node.childForFieldName('type');
@@ -582,7 +593,7 @@ function walkPython(
   lines: string[],
   parentQualified: string | undefined,
   symbols: SymbolInput[],
-  addRef: (name: string | undefined, node: SyntaxNode) => void,
+  addRef: AddRef,
 ): void {
   const t = node.type;
 
@@ -639,7 +650,7 @@ function walkPython(
     if (fn) {
       const refName =
         fn.type === 'attribute' ? fn.childForFieldName('attribute')?.text : fn.text;
-      addRef(refName, fn);
+      addRef(refName, fn, true);
     }
   }
 
@@ -650,14 +661,14 @@ function walkPython(
 
 function walkPythonRefsOnly(
   node: SyntaxNode,
-  addRef: (name: string | undefined, node: SyntaxNode) => void,
+  addRef: AddRef,
 ): void {
   if (node.type === 'call') {
     const fn = node.childForFieldName('function');
     if (fn) {
       const refName =
         fn.type === 'attribute' ? fn.childForFieldName('attribute')?.text : fn.text;
-      addRef(refName, fn);
+      addRef(refName, fn, true);
     }
   }
   for (const child of node.namedChildren) {
