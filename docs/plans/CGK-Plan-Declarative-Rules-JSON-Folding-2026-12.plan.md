@@ -1,6 +1,6 @@
 ---
 title: Plan - Feature: Declarative Extensible Compressor Rules & JSON Folding (v1.6)
-status: in-progress
+status: shipped
 agent: Codex
 targetVersion: "1.6"
 ticket: local://CGK:CGK-Plan-Declarative-Rules-JSON-Folding-2026-12
@@ -14,6 +14,7 @@ reviewSession: codex-v1.6-reviewer
 reviewProvenance: session-id
 baseBranch: main
 reviewFingerprint: a7c2dbb7611ae9d5b68a7f7f3e84522451e884101f3b16040033d35ba600190b
+pr: https://github.com/AaronPG095/ContextPlane/pull/50
 ---
 
 ## Summary
