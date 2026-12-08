@@ -36,7 +36,7 @@ const stripLinePrefix = (line: string): string =>
   line.trim().replace(/^L\d+:\s*/, '');
 
 const RULE_HEADER_RE =
-  /^\[(?:dotnet|vitest|node-test|go|git(?:\s+(?:diff|status|log))?|tsc|eslint|pytest|search|generic(?::json)?)\]\s+exit=/;
+  /^\[(?:dotnet|vitest|node-test|go|git(?:\s+(?:diff|status|log))?|tsc|eslint|pytest|search|json|custom:[a-z0-9-]+|generic(?::json)?)\]\s+exit=/;
 
 function splitSummaryBody(text: string): string[] {
   const lines = text.split('\n');
@@ -136,7 +136,7 @@ function saveCompactResult(
 ): RunCompactResult {
   const compressed = result.capture
     ? { rule: 'generic' as const, summary: result.capture.summarize(result.exitCode) }
-    : compressOutput(input.command, result.lines, result.exitCode);
+    : compressOutput(input.command, result.lines, result.exitCode, result.cwd);
   const focusQuery = input.query?.trim();
   const useDelta = input.delta !== false && !focusQuery;
   const prev = useDelta

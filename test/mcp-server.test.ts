@@ -66,7 +66,7 @@ describe('MCP stdio server & CLI proxy E2E', () => {
     const client = new Client({ name: 'cgk-test-client', version: '0.1.0' });
     await client.connect(transport);
     expect(client.getServerVersion()?.name).toBe('contextplane');
-    expect(client.getServerVersion()?.version).toBe('1.5.0');
+    expect(client.getServerVersion()?.version).toBe('1.6.0');
 
     const toolList = await client.listTools();
     const { tools } = toolList;

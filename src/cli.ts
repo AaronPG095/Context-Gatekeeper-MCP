@@ -48,9 +48,77 @@ Usage:
   contextplane fetch <artifact_id> [--query <q>] [--range <a..b>] [--context <n>] [--max-lines <n>] [--cursor <cursor>]
   contextplane [--root <dir>] [--db <path>] impact <file> <symbol>
   contextplane stats [--all] [--days <n>] [--rule <name>] [--limit <n>] [--json] [--suggestions] [--prune]
+  contextplane [--root <dir>] rule test <rule-or-file> [--input <sample-file>] [--command <command>]
   contextplane hook pre-tool-use            Selective PreToolUse stdin/stdout JSON hook
   contextplane hook test <command...>       Preview the PreToolUse hook decision
 `);
+}
+
+async function runRuleTestCli(args: string[], rootDir: string): Promise<void> {
+  const [target, ...options] = args;
+  const usage = 'Usage: contextplane [--root <dir>] rule test <rule-or-file> [--input <sample-file>] [--command <command>]';
+  if (!target || target.startsWith('--')) throw new Error(usage);
+  let inputFile: string | undefined;
+  let command: string | undefined;
+  for (let i = 0; i < options.length; i += 2) {
+    const [option, value] = [options[i], options[i + 1]];
+    if (!value?.trim() || value.startsWith('--')) throw new Error(usage);
+    if (option === '--input' && inputFile === undefined) inputFile = value;
+    else if (option === '--command' && command === undefined) command = value;
+    else throw new Error(usage);
+  }
+  const [{ compressWithRule, isBuiltinRule, isStandaloneHookCommand, selectRule },
+    { matchesDeclarativeRule, readDeclarativeRules, readBoundedFile }, { stripAnsi }] =
+    await Promise.all([
+      import('./compress/registry.js'), import('./compress/declarative.js'), import('./compress/capture.js'),
+    ]);
+
+  const isFile = /[\\/]|\.json$/i.test(target);
+  const rules = isBuiltinRule(target)
+    ? [target]
+    : isFile
+      ? readDeclarativeRules(resolve(rootDir, target))
+      : readDeclarativeRules(resolve(rootDir, '.contextplane/rules.json'))
+        .filter((rule) => rule.name === target.replace(/^custom:/, ''));
+  if (!rules.length) {
+    if (!isFile) throw new Error(`No rules found for "${target}".`);
+    console.log('Valid rule file: 0 rules');
+    return;
+  }
+
+  const limit = 1024 * 1024;
+  let sample = '';
+  if (inputFile) {
+    sample = readBoundedFile(resolve(rootDir, inputFile), limit);
+  } else if (!process.stdin.isTTY) {
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    for await (const chunk of process.stdin as AsyncIterable<Buffer>) {
+      bytes += chunk.length;
+      if (bytes > limit) throw new Error(`Sample input exceeds ${limit} bytes.`);
+      chunks.push(chunk);
+    }
+    sample = Buffer.concat(chunks).toString('utf8');
+  }
+
+  const text = stripAnsi(sample).replace(/\n$/, '');
+  const lines = text ? text.split('\n').map((line) => ({ stream: 'stdout' as const, text: line })) : [];
+  for (const rule of rules) {
+    const label = typeof rule === 'string' ? rule : `custom:${rule.name}`;
+    console.log(`Valid rule: ${label}`);
+    if (typeof rule !== 'string' && command !== undefined) {
+      if (!isStandaloneHookCommand(command) || !matchesDeclarativeRule(rule, command)) {
+        console.log('Command did not match this rule.');
+        continue;
+      }
+      console.log('Command matched this rule.');
+    }
+    if (sample || inputFile) {
+      const sampleCommand = command ?? label;
+      const { rule: applied, summary } = compressWithRule(rule, sampleCommand, lines, 0, selectRule(sampleCommand));
+      console.log(`Applied rule: ${applied}\n${summary}`);
+    }
+  }
 }
 
 async function runImpactCli(args: string[], rootDir: string, dbPath?: string): Promise<void> {
@@ -281,6 +349,11 @@ async function main(): Promise<void> {
 
   if (sub === 'impact') {
     await runImpactCli(rest.slice(1), rootDir, dbPath);
+    return;
+  }
+
+  if (sub === 'rule' && rest[1] === 'test') {
+    await runRuleTestCli(rest.slice(2), rootDir);
     return;
   }
 

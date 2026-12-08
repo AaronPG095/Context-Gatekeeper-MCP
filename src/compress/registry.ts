@@ -1,28 +1,42 @@
 import type { OutputLine } from '../store/artifacts.js';
+import { loadDeclarativeRules, matchesDeclarativeRule, compressDeclarativeText, type DeclarativeRule } from './declarative.js';
 import { compressCargo } from './rules/cargo.js';
 import { compressDotnet } from './rules/dotnet.js';
 import { compressEslint } from './rules/eslint.js';
 import { compressGeneric } from './rules/generic.js';
 import { compressGit } from './rules/git.js';
 import { compressGo } from './rules/go.js';
+import { compressJson } from './rules/json.js';
 import { compressNodeTest } from './rules/node-test.js';
 import { compressPytest } from './rules/pytest.js';
 import { compressSearch } from './rules/search.js';
 import { compressTsc } from './rules/tsc.js';
 import { compressVitest } from './rules/vitest.js';
 
-export type CompressorRuleName =
-  | 'dotnet'
-  | 'vitest'
-  | 'node-test'
-  | 'go'
-  | 'cargo'
-  | 'git'
-  | 'tsc'
-  | 'eslint'
-  | 'pytest'
-  | 'search'
-  | 'generic';
+type BuiltinCompressor = (lines: OutputLine[], exitCode: number, command: string, maxChars?: number) => string | undefined;
+
+const BUILTIN_COMPRESSORS = {
+  dotnet: compressDotnet,
+  vitest: compressVitest,
+  'node-test': compressNodeTest,
+  go: compressGo,
+  cargo: compressCargo,
+  git: (lines, exitCode, command) => compressGit(command, lines, exitCode),
+  tsc: compressTsc,
+  eslint: compressEslint,
+  pytest: compressPytest,
+  search: (lines, exitCode, _command, maxChars) => compressSearch(lines, exitCode, maxChars),
+  json: compressJson,
+  generic: compressGeneric,
+} satisfies Record<string, BuiltinCompressor>;
+
+type BuiltinRuleName = keyof typeof BUILTIN_COMPRESSORS;
+type CommandRuleName = Exclude<BuiltinRuleName, 'json'>;
+export type CompressorRuleName = BuiltinRuleName | `custom:${string}`;
+
+export function isBuiltinRule(name: string): name is BuiltinRuleName {
+  return Object.hasOwn(BUILTIN_COMPRESSORS, name);
+}
 
 export interface CompressedOutput {
   rule: CompressorRuleName;
@@ -144,7 +158,7 @@ function stripQuotedArgs(segment: string): string {
 const GIT_PREFIX_RE =
   /^(?:\S*[/\\])?git(?:\.exe)?(?:\s+(?:--no-pager|-c\s+\S+|--git-dir(?:=\S+|\s+\S+)|--work-tree(?:=\S+|\s+\S+)))*\s+(diff|status|log|grep)\b/;
 
-function matchSegmentRule(segment: string): Exclude<CompressorRuleName, 'generic'> | null {
+function matchSegmentRule(segment: string): Exclude<CommandRuleName, 'generic'> | null {
   const lower = stripQuotedArgs(segment).trim().toLowerCase();
   if (SHELL_SYNTAX_RE.test(lower)) return null;
   const explicitCommand = lower
@@ -183,7 +197,7 @@ function matchSegmentRule(segment: string): Exclude<CompressorRuleName, 'generic
  * to `generic` when no specialized rule matches or when a shell chain mixes
  * incompatible commands (so narrow rules never swallow output from chained tools).
  */
-export function selectRule(command: string): CompressorRuleName {
+export function selectRule(command: string): CommandRuleName {
   const segments = splitShellSegments(unwrapShellInvocation(command));
   if (segments.length === 0) return 'generic';
 
@@ -206,51 +220,48 @@ export function compressOutput(
   command: string,
   lines: OutputLine[],
   exitCode: number,
+  cwd?: string,
 ): CompressedOutput {
-  const rule = selectRule(command);
+  const custom = cwd && isStandaloneHookCommand(command)
+    ? loadDeclarativeRules(cwd).find((rule) => matchesDeclarativeRule(rule, command))
+    : undefined;
+  const selected = selectRule(command);
+  return compressWithRule(custom || (selected === 'generic' ? 'json' : selected), command, lines, exitCode, selected);
+}
+
+/** Applies an explicitly selected rule, including the same fallback used in normal runs. */
+export function compressWithRule(
+  rule: BuiltinRuleName | DeclarativeRule,
+  command: string,
+  lines: OutputLine[],
+  exitCode: number,
+  fallback: CommandRuleName = 'generic',
+): CompressedOutput {
   const rawClean = exitCode === 0
     ? lines.map((line) => line.text.trimEnd()).filter((line) => line.trim()).join('\n')
     : undefined;
   const maxChars = rawClean !== undefined && rawClean.length <= 8_000 ? rawClean.length : undefined;
-  let result: CompressedOutput;
-  switch (rule) {
-    case 'dotnet':
-      result = { rule, summary: compressDotnet(lines, exitCode) };
-      break;
-    case 'vitest':
-      result = { rule, summary: compressVitest(lines, exitCode) };
-      break;
-    case 'node-test':
-      result = { rule, summary: compressNodeTest(lines, exitCode) };
-      break;
-    case 'go':
-      result = { rule, summary: compressGo(lines, exitCode) };
-      break;
-    case 'cargo':
-      result = { rule, summary: compressCargo(lines, exitCode) };
-      break;
-    case 'git':
-      result = { rule, summary: compressGit(command, lines, exitCode) };
-      break;
-    case 'tsc':
-      result = { rule, summary: compressTsc(lines, exitCode) };
-      break;
-    case 'eslint':
-      result = { rule, summary: compressEslint(lines, exitCode) };
-      break;
-    case 'pytest':
-      result = { rule, summary: compressPytest(lines, exitCode) };
-      break;
-    case 'search':
-      return { rule, summary: compressSearch(lines, exitCode, maxChars) };
-    case 'generic':
-      result = { rule, summary: compressGeneric(lines, exitCode) };
-      break;
+  if (typeof rule !== 'string') {
+    const summary = rule.strategy.type === 'json'
+      ? compressJson(lines, exitCode)
+      : compressDeclarativeText(rule, lines, exitCode);
+    if (summary !== undefined && (rawClean === undefined || summary.length < rawClean.length)) {
+      return { rule: `custom:${rule.name}`, summary };
+    }
+    rule = fallback === 'generic' ? 'json' : fallback;
   }
-
-  if (rawClean !== undefined && maxChars !== undefined && result.summary.length > maxChars) {
-    return { rule, summary: rawClean };
+  const apply: BuiltinCompressor = BUILTIN_COMPRESSORS[rule];
+  const summary = apply(lines, exitCode, command, maxChars);
+  if (summary === undefined) {
+    const applyFallback: BuiltinCompressor = BUILTIN_COMPRESSORS[fallback];
+    const fallbackSummary = applyFallback(lines, exitCode, command, maxChars) ?? '';
+    return { rule: fallback, summary: capSummary(fallback, fallbackSummary, rawClean, maxChars) };
   }
+  return { rule, summary: capSummary(rule, summary, rawClean, maxChars) };
+}
 
-  return result;
+function capSummary(rule: BuiltinRuleName, summary: string, raw?: string, maxChars?: number): string {
+  return rule !== 'search' && raw !== undefined && maxChars !== undefined && summary.length > maxChars
+    ? raw
+    : summary;
 }

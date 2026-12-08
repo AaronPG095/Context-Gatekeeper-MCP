@@ -95,6 +95,36 @@ The graph uses statically resolved calls in TypeScript, JavaScript, Python, Go, 
 
 The CLI `run` command and MCP `run_compact` keep up to 1 MiB of normalized output or 8,192 lines in memory, whichever threshold is reached first. Larger captures spill to the OS temporary directory. They return a sampled summary with original line numbers, while `fetch_chunk` can retrieve all stored lines. The artifact becomes available after its lines and search index commit together.
 
+### Project Compressor Rules
+
+Put `.contextplane/rules.json` in the command's working directory (`--root` for CLI runs or `cwd` for MCP `run_compact`). The first matching rule applies to standalone commands. Rule names use lowercase letters, digits and hyphens, and must start with a letter. Applied project rules appear as `custom:<name>` in run results and telemetry.
+
+```json
+{
+  "rules": [
+    { "name": "build-preview", "command": "^internal-build\\b", "strategy": { "type": "head-tail", "head": 4, "tail": 4 } },
+    { "name": "deploy-alerts", "command": "^internal-deploy\\b", "strategy": { "type": "error-lines", "pattern": "error" } },
+    { "name": "inventory-json", "command": "^internal-inventory\\b", "strategy": { "type": "json" } }
+  ]
+}
+```
+
+- `head-tail` keeps the first and last lines. Each count defaults to 5 and accepts 0–25.
+- `error-lines` keeps lines matching `pattern`, with their original line numbers.
+- `json` folds repetitive JSON arrays, including a single array field in a JSON object, and NDJSON objects. It keeps the common schema, first and last records, and records with schema differences or recognizable diagnostic fields. JSON arrays fall back if formatting a summary would rewrite a number. The built-in `json` rule also tries this strategy when no command-specific compressor matches.
+
+Patterns are case-insensitive regular expressions limited to 128 characters. They support literals, `^`, `$`, `.`, standard boundary and shorthand escapes such as `\b` and `\s`, and escaped punctuation. One `*`, `+`, or `?` is allowed in a pattern that starts with `^`. Groups, alternation, character classes, and backreferences are rejected. Commands and lines longer than 4,096 characters are outside the corresponding pattern limits.
+
+Missing or invalid configs, including files over 64 KiB or with more than 32 rules, fall back to built-in compression. The same fallback applies when a custom rule cannot shorten the output, the command fails, or stderr is present. Captures that spill to disk use the sampled summary described above. Use `fetch_chunk` to retrieve omitted output.
+
+```bash
+contextplane rule test .contextplane/rules.json
+contextplane rule test build-preview --input build-output.txt
+cat records.ndjson | contextplane rule test json
+```
+
+`rule test` validates a named built-in or project rule, or all rules in a JSON file. With sample input, it reports which compressor actually applied and prints the summary. Use `--command "git status --short"` to preview a command-specific variant or check whether a project rule matches a command. Paths are relative to the selected root, and validation errors exit nonzero.
+
 A capture can accept up to **128 MiB of combined stdout and stderr**, **1 MiB per line**, and **1,000,000 lines**. The byte limits apply before ANSI and carriage-return normalization. The total includes newline bytes, and the per-line limit counts bytes between LFs on each stream. Exceeding any limit stops capture, reports an error, and discards the temporary output without publishing a partial artifact.
 
 ---

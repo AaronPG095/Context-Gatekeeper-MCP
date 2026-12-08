@@ -265,8 +265,9 @@ describe('compressOutput', () => {
       [{ stream: 'stdout', text: JSON.stringify(jsonItems, null, 2) }],
       0,
     );
-    expect(jsonRes.rule).toBe('generic');
-    expect(jsonRes.summary).toContain('Folded JSON array: 10 items, keys=[id, name]');
+    expect(jsonRes.rule).toBe('json');
+    expect(jsonRes.summary).toContain('Folded JSON array: 10 items');
+    expect(jsonRes.summary).toContain('Schema: {"id":number, "name":string}');
   });
 
   it('avoids wrapper bloat on short clean generic outputs', () => {
