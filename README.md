@@ -81,6 +81,19 @@ When a response ends with a cursor, call `fetch_chunk` again with the same artif
 
 To reassemble exact evidence, start after the header on MCP fetch pages and after the `[matches …]` line in a `run_compact` response. Strip the continuation footer, including its initial newline, and concatenate the evidence fragments directly. For CLI output, also remove the final newline added by the CLI. An oversized line can span pages and has its numbered prefix only on the first fragment.
 
+### MCP Compression Gateway
+
+```powershell
+contextplane proxy -- node ./upstream-server.mjs
+contextplane proxy --shrink-schemas -- node ./upstream-server.mjs
+```
+
+Configure your MCP client to launch `contextplane` with these arguments to wrap an existing stdio MCP server. Arguments after `--` are passed to the upstream process. Optional global `--root` and `--db` flags go before `proxy`.
+
+Tool results over 12,000 UTF-16 code units are stored as JSON in the local SQLite FTS5 artifact store. The gateway returns a preview and an `artifact://` pointer. Call its `fetch_chunk` tool with the artifact ID to search or page through the result during that session. You can also use `contextplane fetch` with the same database. If the upstream already provides `fetch_chunk`, the gateway lists that tool as `contextplane_upstream_fetch_chunk`.
+
+`--shrink-schemas` shortens tool and schema descriptions while keeping parameter names, required fields, and validation rules.
+
 ### Call graph impact
 
 ```powershell
