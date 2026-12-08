@@ -1,6 +1,6 @@
 ---
 title: Plan - Feature: Hash-Verified AST Symbol Editing (v1.8)
-status: in-progress
+status: shipped
 agent: Codex
 targetVersion: "1.8"
 ticket: local://CGK:CGK-Plan-Hash-Verified-Edit-Symbol-2026-12
@@ -14,6 +14,7 @@ reviewSession: codex-v1.8-reviewer
 reviewProvenance: session-id
 baseBranch: main
 reviewFingerprint: eedca4096395031450c4ed4c29055b827e80b57d670b253d56809f0567b6afd2
+pr: https://github.com/AaronPG095/ContextPlane/pull/52
 ---
 
 ## Summary
