@@ -313,6 +313,10 @@ export function openDatabase(dbPath: string = getDefaultDbPath()): DatabaseSync 
     if (!hasColumn('tool_events', 'rule')) {
       db.exec('ALTER TABLE tool_events ADD COLUMN rule TEXT;');
     }
+    if (!hasColumn('tool_events', 'session_id')) {
+      db.exec('ALTER TABLE tool_events ADD COLUMN session_id TEXT;');
+    }
+    db.exec('CREATE INDEX IF NOT EXISTS idx_tool_events_session ON tool_events(session_id, created_at) WHERE session_id IS NOT NULL;');
     if (!hasColumn('files', 'ast_version')) {
       db.exec('ALTER TABLE files ADD COLUMN ast_version INTEGER NOT NULL DEFAULT 0;');
     }

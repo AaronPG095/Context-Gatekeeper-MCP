@@ -10,6 +10,7 @@ export type ToolName =
   | 'repo_map'
   | 'symbol_outline'
   | 'read_symbol'
+  | 'edit_symbol'
   | 'find_references';
 
 export interface RecordToolEventInput {
@@ -20,6 +21,7 @@ export interface RecordToolEventInput {
   returnedChars: number;
   durationMs: number;
   createdAt?: number;
+  sessionId?: string;
 }
 
 export interface StatsOptions {
@@ -116,7 +118,7 @@ interface StatsSuggestions {
   topHeavyCalls: HeavyCallRow[];
 }
 
-function estimateTokens(chars: number): number {
+export function estimateTokens(chars: number): number {
   return chars / 4;
 }
 
@@ -125,7 +127,7 @@ function calcSavedPct(baselineTokens: number, savedTokens: number): number {
   return Math.round((savedTokens / baselineTokens) * 1000) / 10;
 }
 
-const EVENT_RULE = "CASE WHEN tool = 'run_compact' THEN target ELSE rule END";
+export const EVENT_RULE = "CASE WHEN tool = 'run_compact' THEN target ELSE rule END";
 
 function getRepoPath(rootDir: string) {
   const paths = /^(?:[a-z]:[\\/]|\\\\)/i.test(rootDir) ||
@@ -199,11 +201,11 @@ export class TelemetryStore {
       .prepare(
         `INSERT INTO tool_events(
            tool, target, baseline_chars, returned_chars, duration_ms, created_at,
-           measurement, artifact_id, rule
-         ) VALUES(?, ?, ?, ?, ?, ?, 'utf16_chars', ?, (SELECT rule FROM artifacts WHERE id = ?))`,
+           measurement, artifact_id, rule, session_id
+         ) VALUES(?, ?, ?, ?, ?, ?, 'utf16_chars', ?, (SELECT rule FROM artifacts WHERE id = ?), ?)`,
       )
       .run(input.tool, input.target, baselineChars, returnedChars, durationMs, createdAt,
-        input.artifactId ?? null, input.artifactId ?? null);
+        input.artifactId ?? null, input.artifactId ?? null, input.sessionId ?? null);
   }
 
   getSummary(dbPath: string, options: StatsOptions = {}): RepoStatsSummary {

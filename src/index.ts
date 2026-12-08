@@ -20,6 +20,7 @@ export {
   type ToolName,
   type ToolStatsRow,
 } from './store/telemetry.js';
+export { formatSessionLedger, readSessionLedger, type SessionLedger } from './store/ledger.js';
 export {
   ArtifactStore,
   buildSafeFtsQuery,
