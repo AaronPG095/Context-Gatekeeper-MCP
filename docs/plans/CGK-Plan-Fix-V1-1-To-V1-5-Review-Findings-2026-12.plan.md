@@ -1,6 +1,6 @@
 ---
 title: Plan - Bug: Fix v1.1-v1.5 Independent Review Findings
-status: in-progress
+status: shipped
 agent: Codex
 targetVersion: "1.5.1"
 ticket: local://CGK:CGK-Plan-Fix-V1-1-To-V1-5-Review-Findings-2026-12
@@ -14,6 +14,7 @@ reviewSession: /root/reviewer
 reviewProvenance: session-id
 baseBranch: main
 reviewFingerprint: ac45c2b3d3b4b514e96cb4fa3f315d32075154281ea0aa87038c8f3085f2ff43
+pr: https://github.com/AaronPG095/ContextPlane/pull/49
 ---
 
 ## Summary
