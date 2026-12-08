@@ -134,7 +134,7 @@ describe('Navigation tools (repoMap, symbolOutline, readSymbol, findReferences)'
     } finally {
       await client.close();
       await instance.server.close();
-      instance.close();
+      await instance.close();
     }
   });
 
@@ -280,6 +280,31 @@ describe('Navigation tools (repoMap, symbolOutline, readSymbol, findReferences)'
     await indexWorkspace(reordered, root);
     rebuilt.exec('UPDATE files SET indexed_at = indexed_at + 1000');
     expect(repoMap(reordered, input)).toEqual(ranked);
+  });
+
+  it('builds JavaScript ranking edges from binding targets and reads aliased dependencies', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'cgk-bound-graph-'));
+    tempDirs.push(root);
+    const db = openDatabase(':memory:');
+    dbs.push(db);
+    const store = new SymbolStore(db);
+    writeFileSync(join(root, 'a.js'), 'export function shared() {}\nexport function work() {}\n');
+    writeFileSync(join(root, 'b.js'), 'export function shared() {}\nexport function work() {}\n');
+    writeFileSync(join(root, 'call.js'), [
+      'import { shared, work as run } from "./b.js";',
+      'export function invoke() { shared(); run(); }',
+    ].join('\n'));
+    await indexWorkspace(store, root);
+
+    const graph = store.getRepoMapGraph();
+    const caller = graph.files.find((file) => file.rel_path === 'call.js')!;
+    const target = graph.files.find((file) => file.rel_path === 'b.js')!;
+    expect(graph.references.filter((ref) => ref.file_id === caller.id).map((ref) => ref.symbol_id).sort())
+      .toEqual(graph.symbols.filter((symbol) => symbol.file_id === target.id).map((symbol) => symbol.id).sort());
+    const result = readSymbols(store, { rootDir: root, file: 'call.js', symbols: ['invoke'], includeDeps: true });
+    expect(result.dependencies.map((dep) => [dep.rel_path, dep.qualified_name])).toEqual([
+      ['b.js', 'shared'], ['b.js', 'work'],
+    ]);
   });
 
   it('supports repoMap, symbolOutline, readSymbol, and findReferences across TS and C#', async () => {

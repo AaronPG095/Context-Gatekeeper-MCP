@@ -250,7 +250,7 @@ describe('TypeScript declaration references', () => {
     } finally {
       await client.close();
       await instance.server.close();
-      instance.close();
+      await instance.close();
     }
   });
 });

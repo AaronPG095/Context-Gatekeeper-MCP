@@ -5,6 +5,10 @@ import { insertArtifactLines, withTransaction } from './db.js';
 
 export type OutputStream = 'stdout' | 'stderr';
 
+export const ARTIFACT_PREVIEW_BYTES = 64 * 1024;
+export const ARTIFACT_PREVIEW_LINES = 500;
+export const ARTIFACT_TRUNCATION_NOTICE = '[Artifact truncated. Use fetch_chunk for more output.]\n';
+
 export interface OutputLine {
   stream: OutputStream;
   text: string;
@@ -68,6 +72,10 @@ export function buildSafeFtsQuery(rawQuery: string, prefix = false): string {
   return tokens.join(' ');
 }
 
+function needsArtifactPreview(rawBytes: number, rawLines: number): boolean {
+  return rawBytes > ARTIFACT_PREVIEW_BYTES || rawLines > ARTIFACT_PREVIEW_LINES;
+}
+
 /**
  * Persists raw command output into `artifacts` and `artifact_lines` (indexed by FTS5)
  * and provides fast line-range and full-text chunk retrieval.
@@ -120,7 +128,11 @@ export class ArtifactStore {
         createdAt,
       );
 
-      insertArtifactLines(this.db, id, lines);
+      if (needsArtifactPreview(rawBytes, lineCount)) {
+        this.insertLinesWithPreview(id, lines);
+      } else {
+        insertArtifactLines(this.db, id, lines);
+      }
       if ('capture' in input) input.capture.dispose();
 
       if (maxArtifacts > 0) {
@@ -159,6 +171,44 @@ export class ArtifactStore {
       .prepare('SELECT * FROM artifacts WHERE id = ?')
       .get(id) as ArtifactRecord | undefined;
     return row;
+  }
+
+  getArtifactSize(id: string): { raw_bytes: number; raw_lines: number } | undefined {
+    return this.db.prepare('SELECT raw_bytes, raw_lines FROM artifacts WHERE id = ?').get(id) as
+      { raw_bytes: number; raw_lines: number } | undefined;
+  }
+
+  private insertLinesWithPreview(id: string, lines: Iterable<OutputLine>): void {
+    const preview = Buffer.alloc(ARTIFACT_PREVIEW_BYTES - Buffer.byteLength(ARTIFACT_TRUNCATION_NOTICE));
+    let bytes = 0;
+    let remainingLines = ARTIFACT_PREVIEW_LINES - 1;
+    function* capturePreview() {
+      for (const line of lines) {
+        if (remainingLines > 0 && bytes < preview.length) {
+          const capacity = preview.length - bytes - 1;
+          const written = preview.write(line.text, bytes, capacity, 'utf8');
+          bytes += written;
+          preview[bytes++] = 10;
+          remainingLines = written < Buffer.byteLength(line.text) ? 0 : remainingLines - 1;
+        }
+        yield line;
+      }
+    }
+    insertArtifactLines(this.db, id, capturePreview());
+    this.db.prepare('INSERT INTO artifact_previews (artifact_id, text) VALUES (?, ?)')
+      .run(id, preview.subarray(0, bytes));
+  }
+
+  readTextPreview(id: string): string | undefined {
+    const artifact = this.getArtifactSize(id);
+    if (!artifact) return;
+    if (needsArtifactPreview(artifact.raw_bytes, artifact.raw_lines)) {
+      // Older large artifacts have no precomputed preview. Avoid loading their raw rows.
+      const row = this.db.prepare('SELECT text FROM artifact_previews WHERE artifact_id = ?').get(id) as
+        { text: Uint8Array } | undefined;
+      return (row ? Buffer.from(row.text).toString('utf8') : '') + ARTIFACT_TRUNCATION_NOTICE;
+    }
+    return this.fetchByLineRange(id, 1, artifact.raw_lines).map(({ text }) => text + '\n').join('');
   }
 
   listArtifactIds(): string[] {

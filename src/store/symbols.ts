@@ -7,7 +7,7 @@ import { buildSafeFtsQuery } from './artifacts.js';
 import { withTransaction } from './db.js';
 
 const STATIC_BINDING_INDEX_VERSION = 4;
-export const AST_INDEX_VERSION = 5;
+export const AST_INDEX_VERSION = 6;
 
 export interface FileRecord {
   id: number;
@@ -383,15 +383,14 @@ export class SymbolStore {
       references: this.db.prepare(`
         SELECT r.file_id, r.target_symbol_id AS symbol_id
         FROM symbol_refs r
-        JOIN files f ON f.id = r.file_id
-        WHERE r.target_symbol_id IS NOT NULL AND f.lang != 'javascript'
+        WHERE r.target_symbol_id IS NOT NULL
         UNION
         SELECT r.file_id, s.id
         FROM symbol_refs r
         JOIN files f ON f.id = r.file_id
         JOIN symbols s ON s.name = r.symbol_name AND s.is_exported = 1 AND s.parent_id IS NULL
         WHERE (f.lang NOT IN ('typescript', 'tsx') OR f.ts_exports IS NULL)
-          AND r.scoped_only = 0 AND (r.target_symbol_id IS NULL OR f.lang = 'javascript')
+          AND r.scoped_only = 0 AND r.target_symbol_id IS NULL
           AND s.file_id != r.file_id
       `).all() as RepoMapGraph['references'],
     }));
@@ -620,22 +619,24 @@ export class SymbolStore {
     symbol?: SymbolRecord,
   ): SymbolSearchHit[] {
     const norm = normalizeRelPath(relPath);
-    const resolved = isTypeScript(this.getFileMeta(norm)?.lang);
-    const target = resolved ? 's.id = r.target_symbol_id' : 's.name = r.symbol_name AND r.scoped_only = 0';
-    const offsets = resolved && symbol?.ts_start_offset != null && symbol.ts_end_offset != null
+    const typed = isTypeScript(this.getFileMeta(norm)?.lang);
+    const offsets = symbol?.ts_start_offset != null && symbol.ts_end_offset != null
       ? [symbol.ts_start_offset, symbol.ts_end_offset] : undefined;
-    const span = offsets ? 'r.ts_offset >= ? AND r.ts_offset < ?' : 'r.line_no BETWEEN ? AND ?';
+    const fallback = typed ? '' : 'OR (r.target_symbol_id IS NULL AND r.scoped_only = 0 AND s.name = r.symbol_name)';
+    const span = offsets
+      ? '((r.ts_offset >= ? AND r.ts_offset < ?) OR (r.ts_offset IS NULL AND r.line_no BETWEEN ? AND ?))'
+      : 'r.line_no BETWEEN ? AND ?';
     return this.db
       .prepare(
         `SELECT DISTINCT f2.rel_path, s.qualified_name, s.kind, s.signature, s.start_line, s.end_line
          FROM symbol_refs r
          JOIN files f1 ON f1.id = r.file_id
-         JOIN symbols s ON ${target}
+         JOIN symbols s ON s.id = r.target_symbol_id ${fallback}
          JOIN files f2 ON f2.id = s.file_id
          WHERE f1.rel_path = ? AND ${span}
          ORDER BY s.is_exported DESC, (f2.rel_path = f1.rel_path) DESC, f2.rel_path ASC, s.start_line ASC
          LIMIT ?`,
       )
-      .all(norm, ...(offsets ?? [startLine, endLine]), Math.max(1, limit)) as unknown as SymbolSearchHit[];
+      .all(norm, ...(offsets ?? []), startLine, endLine, Math.max(1, limit)) as unknown as SymbolSearchHit[];
   }
 }

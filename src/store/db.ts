@@ -51,6 +51,11 @@ CREATE TABLE IF NOT EXISTS artifacts (
 CREATE INDEX IF NOT EXISTS idx_artifacts_created_at ON artifacts(created_at);
 CREATE INDEX IF NOT EXISTS idx_artifacts_cmd_cwd ON artifacts(command, cwd, created_at DESC);
 
+CREATE TABLE IF NOT EXISTS artifact_previews (
+  artifact_id TEXT PRIMARY KEY REFERENCES artifacts(id) ON DELETE CASCADE,
+  text BLOB NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS artifact_lines (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,

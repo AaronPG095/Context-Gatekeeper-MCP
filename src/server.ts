@@ -1,6 +1,6 @@
-import { readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync } from 'node:sqlite';
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import {
@@ -61,19 +61,33 @@ const readOnlyAnnotations = {
 
 const artifactMimeType = 'text/plain';
 
+async function notify(signal: AbortSignal, send: () => Promise<void>): Promise<void> {
+  if (signal.aborted) return;
+  let onAbort: () => void = () => {};
+  const aborted = new Promise<void>((resolve) => {
+    onAbort = resolve;
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    await Promise.race([send(), aborted]);
+  } catch {
+    // Optional notifications must not fail the tool.
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
 function reportProgress(
   extra: RequestHandlerExtra<ServerRequest, ServerNotification>,
   progress: number,
   message: string,
 ): Promise<void> | undefined {
   const progressToken = extra._meta?.progressToken;
-  if (progressToken === undefined || extra.signal.aborted) return;
-  return extra.sendNotification({
+  if (progressToken === undefined) return;
+  return notify(extra.signal, () => extra.sendNotification({
     method: 'notifications/progress',
     params: { progressToken, progress, total: 2, message },
-  }).catch(() => {
-    // Transport failures in optional progress updates must not fail the tool.
-  });
+  }));
 }
 
 function safeRecord(telemetry: TelemetryStore, input: RecordToolEventInput): void {
@@ -119,7 +133,11 @@ export function createGatekeeperServer(
 
   const db = openDatabase(defaultDbPath);
   const workspaces = new Map<string, WorkspaceContext>();
-  const artifactOwners = new Map<string, WorkspaceContext>();
+  const knownWorkspaces = new Map<string, { rootDir: string; dbPath: string }>();
+  const artifactOwners = new Map<string, string>();
+  const workspaceUsers = new Map<WorkspaceContext, number>();
+  const sessions = new Map<McpServer, () => Promise<void>>();
+  let closing: Promise<void> | undefined;
 
   const createWorkspaceContext = (
     wsRoot: string,
@@ -161,48 +179,158 @@ export function createGatekeeperServer(
     const wsDbPath = getDefaultDbPath(target);
     const ctx = createWorkspaceContext(target, openDatabase(wsDbPath), wsDbPath);
     workspaces.set(key, ctx);
+    knownWorkspaces.set(key, { rootDir: target, dbPath: wsDbPath });
     return ctx;
   };
 
+  const readArtifactStore = <T>(key: string, dbPath: string, read: (store: ArtifactStore) => T): T | undefined => {
+    const active = workspaces.get(key);
+    if (active) return read(active.artifactStore);
+    if (!existsSync(dbPath)) return;
+    // Keep persisted artifacts discoverable without retaining a connection or starting a watcher.
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      return read(new ArtifactStore(db));
+    } finally {
+      db.close();
+    }
+  };
+
+  const listArtifactIds = (): Set<string> => {
+    const ids = new Set(defaultCtx.artifactStore.listArtifactIds());
+    for (const [key, { dbPath }] of knownWorkspaces) {
+      const workspaceIds = readArtifactStore(key, dbPath, (store) => store.listArtifactIds());
+      for (const id of workspaceIds ?? []) ids.add(id);
+    }
+    return ids;
+  };
+
   const resolveArtifactWorkspace = (artifactId: string): WorkspaceContext => {
-    const tracked = artifactOwners.get(artifactId);
-    if (tracked) return tracked;
-    if (defaultCtx.artifactStore.getArtifact(artifactId)) return defaultCtx;
-    for (const ctx of workspaces.values()) {
-      if (ctx !== defaultCtx && ctx.artifactStore.getArtifact(artifactId)) {
-        artifactOwners.set(artifactId, ctx);
-        return ctx;
+    const root = artifactOwners.get(artifactId);
+    if (root) return getWorkspace(root);
+    if (defaultCtx.artifactStore.getArtifactSize(artifactId)) return defaultCtx;
+    for (const [key, { rootDir, dbPath }] of knownWorkspaces) {
+      if (readArtifactStore(key, dbPath, (store) => store.getArtifactSize(artifactId))) {
+        artifactOwners.set(artifactId, rootDir);
+        return getWorkspace(rootDir);
       }
     }
     return defaultCtx;
   };
 
-  const createSession = (readOnly = false) => registerSession({
-    workspaces, artifactOwners, getWorkspace, resolveArtifactWorkspace,
-  }, readOnly);
+  const createSession = (readOnly = false, primary = false): McpServer => {
+    if (closing) throw new Error('ContextPlane server is closing.');
+    const used = new Set<WorkspaceContext>();
+    const pending = new Set<Promise<unknown>>();
+    let releasing: Promise<void> | undefined;
 
-  let closing: Promise<void> | undefined;
+    const ensureOpen = () => {
+      if (closing || releasing) throw new Error('ContextPlane session is closing.');
+    };
+    const claim = (getContext: () => WorkspaceContext): WorkspaceContext => {
+      ensureOpen();
+      const ctx = getContext();
+      if (ctx !== defaultCtx && !used.has(ctx)) {
+        used.add(ctx);
+        workspaceUsers.set(ctx, (workspaceUsers.get(ctx) ?? 0) + 1);
+      }
+      return ctx;
+    };
+    const track = async <T>(run: () => Promise<T>): Promise<T> => {
+      ensureOpen();
+      const request = run();
+      pending.add(request);
+      try {
+        return await request;
+      } finally {
+        pending.delete(request);
+      }
+    };
+    const session = registerSession({
+      artifactOwners, track,
+      listArtifactIds: () => {
+        ensureOpen();
+        return listArtifactIds();
+      },
+      getWorkspace: (root) => claim(() => getWorkspace(root)),
+      resolveArtifactWorkspace: (id) => claim(() => resolveArtifactWorkspace(id)),
+    }, readOnly);
+    const release = () => releasing ??= (async () => {
+      try {
+        await Promise.allSettled(pending);
+        const results = await Promise.allSettled([...used].map(async (ctx) => {
+          const users = workspaceUsers.get(ctx)! - 1;
+          if (users > 0) {
+            workspaceUsers.set(ctx, users);
+            return;
+          }
+          workspaceUsers.delete(ctx);
+          workspaces.delete(toRootKey(ctx.rootDir));
+          try {
+            await ctx.index.close();
+          } finally {
+            ctx.db.close();
+          }
+        }));
+        for (const result of results) {
+          if (result.status === 'rejected') throw result.reason;
+        }
+      } finally {
+        used.clear();
+        sessions.delete(session);
+      }
+    })();
+    const closeTransport = session.close.bind(session);
+    let sessionClosing: Promise<void> | undefined;
+    const closeSession = () => sessionClosing ??= (async () => {
+      try {
+        await closeTransport();
+      } finally {
+        await release();
+      }
+    })();
+    sessions.set(session, closeSession);
+    session.close = primary ? close : closeSession;
+    session.server.onclose = () => {
+      // The daemon owns the default workspace across its secondary client sessions.
+      void (primary ? close() : release()).catch((error) => session.server.onerror?.(error));
+    };
+    return session;
+  };
+
+  const close = () => closing ??= Promise.resolve().then(async () => {
+    const results = await Promise.allSettled([...sessions.values()].map((closeSession) => closeSession()));
+    try {
+      await defaultCtx.index.close();
+    } finally {
+      workspaces.clear();
+      knownWorkspaces.clear();
+      artifactOwners.clear();
+      db.close();
+    }
+    for (const result of results) {
+      if (result.status === 'rejected') throw result.reason;
+    }
+  });
   return {
-    server: createSession(),
+    server: createSession(false, true),
     db,
     artifactStore: defaultCtx.artifactStore,
     symbolStore: defaultCtx.symbolStore,
     telemetryStore: defaultCtx.telemetryStore,
-    createSession,
-    close: () => closing ??= Promise.all([...workspaces.values()].map((ctx) => {
-      ctx.db.close();
-      return ctx.index.close();
-    })).then(() => undefined),
+    createSession: (readOnly) => createSession(readOnly),
+    close,
   };
 }
 
 function registerSession({
-  workspaces, artifactOwners, getWorkspace, resolveArtifactWorkspace,
+  listArtifactIds, artifactOwners, getWorkspace, resolveArtifactWorkspace, track,
 }: {
-  workspaces: Map<string, WorkspaceContext>;
-  artifactOwners: Map<string, WorkspaceContext>;
+  listArtifactIds: () => Set<string>;
+  artifactOwners: Map<string, string>;
   getWorkspace: (root?: string) => WorkspaceContext;
   resolveArtifactWorkspace: (artifactId: string) => WorkspaceContext;
+  track: <T>(run: () => Promise<T>) => Promise<T>;
 }, readOnly: boolean): McpServer {
   const server = new McpServer({
     name: 'contextplane',
@@ -213,8 +341,7 @@ function registerSession({
     'artifact',
     new ResourceTemplate('artifact://{id}', {
       list: () => {
-        const ids = new Set([...workspaces.values()].flatMap((ws) => ws.artifactStore.listArtifactIds()));
-        return { resources: [...ids].map((id) => ({ uri: `artifact://${id}`, name: id })) };
+        return { resources: [...listArtifactIds()].map((id) => ({ uri: `artifact://${id}`, name: id })) };
       },
     }),
     { mimeType: artifactMimeType, description: 'Stored command output.' },
@@ -224,15 +351,11 @@ function registerSession({
       }
       const { artifactStore } = resolveArtifactWorkspace(id);
       return artifactStore.readSnapshot(() => {
-        const artifact = artifactStore.getArtifact(id);
-        if (!artifact) {
+        const text = artifactStore.readTextPreview(id);
+        if (text === undefined) {
           throw new McpError(ErrorCode.InvalidParams, `Artifact ${id} not found.`);
         }
-        const lines: string[] = [];
-        for (const { text } of artifactStore.iterateLineRange(id, 1, artifact.raw_lines)) {
-          lines.push(text + '\n');
-        }
-        return { contents: [{ uri: uri.href, mimeType: artifactMimeType, text: lines.join('') }] };
+        return { contents: [{ uri: uri.href, mimeType: artifactMimeType, text }] };
       });
     },
   );
@@ -255,7 +378,7 @@ function registerSession({
         query: z.string().optional(),
       },
     },
-    async ({ command, cwd, timeout_ms, delta, query }, extra) => {
+    ({ command, cwd, timeout_ms, delta, query }, extra) => track(async () => {
       const started = Date.now();
       const ws = getWorkspace(cwd);
       await reportProgress(extra, 1, 'Running command');
@@ -266,10 +389,8 @@ function registerSession({
         delta,
         query,
       });
-      artifactOwners.set(res.artifact_id, ws);
-      await server.server.sendResourceListChanged().catch(() => {
-        // The artifact is already persisted if the client disconnects.
-      });
+      artifactOwners.set(res.artifact_id, ws.rootDir);
+      await notify(extra.signal, () => server.server.sendResourceListChanged());
       const text = formatRunHeader(res) + res.summary;
       safeRecord(ws.telemetryStore, {
         tool: 'run_compact',
@@ -283,7 +404,7 @@ function registerSession({
       return {
         content: [{ type: 'text', text }],
       };
-    },
+    }),
   );
   if (readOnly) commandTool.remove();
 
@@ -341,7 +462,7 @@ function registerSession({
         focus_files: z.array(z.string()).optional(),
       },
     },
-    async ({ path, depth, limit, query, root, focus_files }, extra) => {
+    ({ path, depth, limit, query, root, focus_files }, extra) => track(async () => {
       const started = Date.now();
       const ws = getWorkspace(root);
       await reportProgress(extra, 1, 'Preparing repository index');
@@ -356,7 +477,7 @@ function registerSession({
       });
       await reportProgress(extra, 2, 'Repository map ready');
       return { content: [{ type: 'text', text: res.content }] };
-    },
+    }),
   );
 
   server.registerTool(
@@ -371,7 +492,7 @@ function registerSession({
         query: z.string().optional(),
       },
     },
-    async ({ file, root, limit, query }) => {
+    ({ file, root, limit, query }) => track(async () => {
       const started = Date.now();
       const ws = getWorkspace(root);
       await ws.index.ensureIndexed();
@@ -384,7 +505,7 @@ function registerSession({
         durationMs: Date.now() - started,
       });
       return { content: [{ type: 'text', text: res.content }] };
-    },
+    }),
   );
 
   server.registerTool(
@@ -401,7 +522,7 @@ function registerSession({
         root: z.string().optional(),
       },
     },
-    async ({ file, symbol, symbols, include_deps, cursor, root }) => {
+    ({ file, symbol, symbols, include_deps, cursor, root }) => track(async () => {
       const started = Date.now();
       const targets = symbols?.length ? symbols : symbol ? [symbol] : [];
       if (targets.length === 0) {
@@ -427,7 +548,7 @@ function registerSession({
       return {
         content: [{ type: 'text', text }],
       };
-    },
+    }),
   );
 
   server.registerTool(
@@ -442,7 +563,7 @@ function registerSession({
         root: z.string().optional(),
       },
     },
-    async ({ symbol, file, limit, root }) => {
+    ({ symbol, file, limit, root }) => track(async () => {
       const started = Date.now();
       const ws = getWorkspace(root);
       await ws.index.ensureIndexed();
@@ -455,7 +576,7 @@ function registerSession({
         durationMs: Date.now() - started,
       });
       return { content: [{ type: 'text', text: res.content }] };
-    },
+    }),
   );
 
   return server;

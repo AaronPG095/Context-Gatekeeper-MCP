@@ -346,13 +346,14 @@ async function main(): Promise<void> {
   const shutdown = () => {
     if (closed) return;
     closed = true;
-    if (watch) void instance.server.close();
-    void instance.close();
-    if (!watch) process.exit(0);
+    void instance.close().catch((error: unknown) => {
+      console.error(error instanceof Error ? error.message : String(error));
+      process.exitCode = 1;
+    });
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
-  if (watch) process.stdin.once('end', shutdown);
+  process.stdin.once('end', shutdown);
   await instance.server.connect(transport);
 }
 

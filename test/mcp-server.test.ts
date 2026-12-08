@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import {
   ErrorCode,
@@ -12,6 +13,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { encode } from 'gpt-tokenizer/encoding/o200k_base';
 import { afterEach, describe, expect, it } from 'vitest';
+import { createGatekeeperServer } from '../src/server.js';
 
 const CLI_PATH = resolve(process.cwd(), 'dist', 'src', 'cli.js');
 
@@ -261,6 +263,45 @@ describe('MCP stdio server & CLI proxy E2E', () => {
       { uri, mimeType: 'text/plain', text: 'hello cli\n' },
     ]);
   }, 15_000);
+
+  it('bounds artifact previews by lines and UTF-8 bytes and leaves later lines available to fetch_chunk', async () => {
+    const instance = createGatekeeperServer({ dbPath: ':memory:' });
+    const client = new Client({ name: 'artifact-preview', version: '1' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const save = (texts: string[]) => instance.artifactStore.saveArtifact({
+      command: 'test', cwd: '.', exitCode: 0, durationMs: 1, summaryText: '',
+      lines: texts.map((text) => ({ stream: 'stdout', text })),
+    }).id;
+    try {
+      await instance.server.connect(serverTransport);
+      await client.connect(clientTransport);
+      const read = async (id: string) => {
+        const { contents } = await client.readResource({ uri: `artifact://${id}` });
+        return contents[0].text as string;
+      };
+      const manyLines = save(Array.from({ length: 501 }, (_, i) => `line ${i + 1}`));
+      const byLines = await read(manyLines);
+      expect(byLines.trimEnd().split('\n')).toHaveLength(500);
+      expect(byLines).toMatch(/line 499\n\[Artifact truncated.*fetch_chunk/);
+      const fetched = await client.callTool({
+        name: 'fetch_chunk', arguments: { artifact_id: manyLines, line_range: '501-501' },
+      });
+      expect(fetched.content).toEqual([expect.objectContaining({ text: expect.stringContaining('line 501') })]);
+
+      const large = save(['a\0' + '😀'.repeat(100_000), 'beyond preview']);
+      const byBytes = await read(large);
+      expect(Buffer.byteLength(byBytes)).toBeLessThanOrEqual(64 * 1024);
+      expect(byBytes).toMatch(/^a\0(?:😀)+\n\[Artifact truncated.*fetch_chunk/);
+      expect(byBytes).not.toContain('beyond preview');
+      instance.db.prepare('DELETE FROM artifact_previews WHERE artifact_id = ?').run(large);
+      expect(await read(large)).toMatch(/^\[Artifact truncated.*fetch_chunk.*\]\n$/);
+      const exact = 'x'.repeat(64 * 1024 - 1);
+      expect(await read(save([exact]))).toBe(exact + '\n');
+    } finally {
+      await client.close();
+      await instance.close();
+    }
+  });
 
   it('navigates a second repo via optional root parameter without polluting it', async () => {
     const dirA = mkdtempSync(join(tmpdir(), 'cgk-repo-a-'));

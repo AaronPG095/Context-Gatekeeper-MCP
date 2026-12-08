@@ -87,7 +87,7 @@ describe('AST snapshot consistency', () => {
     } finally {
       await client.close();
       await instance.server.close();
-      instance.close();
+      await instance.close();
     }
   });
 
@@ -265,6 +265,35 @@ describe('SQLite call graph impact', () => {
       tests: ['feature.test.ts', 'named.spec.ts'],
     });
     expect(store.getImpact('source.ts', 'missing')).toBeUndefined();
+  });
+
+  it('links direct static calls to their declaring class across local and imported bindings', async () => {
+    write('service.ts', [
+      'export class Service { static update() {} reset() {} }',
+      'export class Other { update() {} }',
+      'export function local() { Service.update(); Service.reset(); }',
+    ].join('\n'));
+    write('caller.ts', [
+      'import { Service as API, Other } from "./service.js";',
+      'import * as services from "./service.js";',
+      'export function imported() { API.update(); }',
+      'export function namespace() { services.Service.update(); }',
+      'export function shadow(API: { update(): void }) { API.update(); }',
+      'export function instance() { Other.update(); }',
+    ].join('\n'));
+    await indexWorkspace(store, root);
+
+    expect(db.prepare(`
+      SELECT caller.name AS caller, callee.qualified_name AS callee
+      FROM symbol_calls c JOIN symbols caller ON caller.id = c.caller_symbol_id
+      JOIN symbols callee ON callee.id = c.callee_symbol_id ORDER BY caller.name
+    `).all()).toEqual([
+      { caller: 'imported', callee: 'Service.update' },
+      { caller: 'local', callee: 'Service.update' },
+      { caller: 'namespace', callee: 'Service.update' },
+    ]);
+    expect(store.getImpact('service.ts', 'Service.update')?.callers.map((caller) => caller.qualified_name))
+      .toEqual(['imported', 'namespace', 'local']);
   });
 
   it('refreshes legacy snapshots and removes and restores cross-file edges as targets change', async () => {
