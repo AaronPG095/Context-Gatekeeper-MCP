@@ -5,12 +5,12 @@
 ```mermaid
 flowchart LR
     Agent["Coding Agent\n(Claude Code / Codex / Antigravity / Cursor)"]
-    Agent <-->|"MCP stdio (6 tools, 613 tokens)"| Server["src/server.ts\nMcpServer"]
+    Agent <-->|"MCP stdio (7 tools)"| Server["src/server.ts\nMcpServer"]
 
     Server -->|"run_compact / fetch_chunk"| Runner["src/compress/\nPowerShell/POSIX + Rules"]
     Runner -->|"Raw lines + FTS5"| DB[("OS user cache\nnode:sqlite WAL + FTS5")]
 
-    Server -->|"repo_map / symbol_outline /\nread_symbol / find_references"| Indexer["src/ast/indexer.ts\nweb-tree-sitter WASM"]
+    Server -->|"repo_map / symbol_outline / read_symbol /\nedit_symbol / find_references"| Indexer["src/ast/indexer.ts\nweb-tree-sitter WASM"]
     Indexer -->|"Incremental files/symbols/refs"| DB
 ```
 
@@ -48,7 +48,7 @@ Incremental indexing skips unchanged files in `O(1)` stat time via `mtime_ms`, f
 ## Measured Benchmarks (`gpt-tokenizer` `o200k_base`)
 
 ### Tool-Schema Overhead
-- Total `tools/list` JSON schema payload across all 6 tools: **613 `o200k_base` tokens**.
+- The serialized `tools/list` response stays below **900 `o200k_base` tokens** across all seven tools.
 
 ### Output Compression (`npm run bench`)
 | Scenario | Raw Tokens | Compressed Tokens | Reduction | Diagnostics |

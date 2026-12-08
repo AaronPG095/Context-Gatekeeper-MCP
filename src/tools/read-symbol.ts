@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { sha256, symbolSpan } from '../ast/symbol-span.js';
 import {
   AST_INDEX_VERSION,
   normalizeRelPath,
@@ -22,6 +22,7 @@ export interface ReadSymbolResult {
   symbol: string;
   start_line: number;
   end_line: number;
+  hash: string;
   content: string;
   continuation?: string;
 }
@@ -50,10 +51,6 @@ class StaleFileIndexError extends Error {
   constructor(file: string, cause?: unknown) {
     super(`Stale AST index for "${file}". Retry read_symbol after refreshing the index.`, { cause });
   }
-}
-
-function sha256(value: string | Buffer): string {
-  return createHash('sha256').update(value).digest('hex');
 }
 
 /**
@@ -152,16 +149,19 @@ function readIndexedSymbols(store: SymbolStore, input: ReadSymbolsInput): ReadSy
     return sym;
   });
 
-  const rawLines = raw.toString('utf8').replace(/\r\n/g, '\n').split('\n');
+  const source = raw.toString('utf8');
+  const rawLines = source.replace(/\r\n/g, '\n').split('\n');
 
   const items: ReadSymbolResult[] = found.map((sym) => {
     const slice = rawLines.slice(sym.start_line - 1, sym.end_line);
     const numbered = slice.map((text, idx) => `L${sym.start_line + idx}: ${text}`);
+    const span = symbolSpan(source, sym);
     return {
       file,
       symbol: sym.qualified_name,
       start_line: sym.start_line,
       end_line: sym.end_line,
+      hash: sha256(span ? source.slice(span.start, span.end) : slice.join('\n')),
       content: numbered.join('\n'),
     };
   });
@@ -171,7 +171,7 @@ function readIndexedSymbols(store: SymbolStore, input: ReadSymbolsInput): ReadSy
   const itemRanges = items.map((item) => {
     if (body) body += separator;
     const sectionStart = body.length;
-    body += `## ${item.symbol} (L${item.start_line}-L${item.end_line})\n`;
+    body += `## ${item.symbol} (L${item.start_line}-L${item.end_line}) hash=${item.hash}\n`;
     const start = body.length;
     body += item.content;
     return { item, sectionStart, start, end: body.length };

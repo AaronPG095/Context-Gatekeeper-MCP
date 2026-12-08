@@ -19,6 +19,7 @@ import {
   type RecordToolEventInput,
   TelemetryStore,
 } from './store/telemetry.js';
+import { editSymbol } from './tools/edit-symbol.js';
 import { fetchChunk, formatFetchHeader } from './tools/fetch-chunk.js';
 import { findReferences } from './tools/find-references.js';
 import { readSymbolsWithRefresh } from './tools/read-symbol.js';
@@ -117,11 +118,11 @@ function readPackageVersion(): string {
       // Try the next package location if this one cannot be read or parsed.
     }
   }
-  return '1.6.0';
+  return '1.8.0';
 }
 
 /**
- * Creates the ContextPlane MCP server with 6 low-schema-token tools
+ * Creates the ContextPlane MCP server with low-schema-token tools
  * backed by SQLite FTS5 and incremental Tree-sitter WASM indexing.
  */
 export function createGatekeeperServer(
@@ -323,6 +324,9 @@ export function createGatekeeperServer(
   };
 }
 
+// Keep safe-integer validation without repeating JavaScript's limit in each schema.
+const toolInteger = (minimum: number) => z.number().int().min(minimum).meta({ maximum: undefined });
+
 function registerSession({
   listArtifactIds, artifactOwners, getWorkspace, resolveArtifactWorkspace, track,
 }: {
@@ -363,7 +367,7 @@ function registerSession({
   const commandTool = server.registerTool(
     'run_compact',
     {
-      description: 'Run a command and return a summary + artifact_id.',
+      description: 'Run command, summarize output, return artifact_id.',
       annotations: {
         readOnlyHint: false,
         destructiveHint: true,
@@ -373,7 +377,7 @@ function registerSession({
       inputSchema: {
         command: z.string(),
         cwd: z.string().optional(),
-        timeout_ms: z.number().int().positive().optional(),
+        timeout_ms: toolInteger(1).optional(),
         delta: z.boolean().optional(),
         query: z.string().optional(),
       },
@@ -411,14 +415,14 @@ function registerSession({
   server.registerTool(
     'fetch_chunk',
     {
-      description: 'Fetch artifact lines by query or line_range (e.g. "10-40").',
+      description: 'Fetch artifact lines by query or range.',
       annotations: readOnlyAnnotations,
       inputSchema: {
         artifact_id: z.string(),
         query: z.string().optional(),
         line_range: z.string().optional(),
-        context_lines: z.number().int().min(0).optional(),
-        max_lines: z.number().int().positive().optional(),
+        context_lines: toolInteger(0).optional(),
+        max_lines: toolInteger(1).optional(),
         cursor: z.string().optional(),
       },
     },
@@ -451,12 +455,12 @@ function registerSession({
   server.registerTool(
     'repo_map',
     {
-      description: 'Rank files and symbols by relevance, or search by query.',
+      description: 'Rank or search files and symbols.',
       annotations: readOnlyAnnotations,
       inputSchema: {
         path: z.string().optional(),
-        depth: z.number().int().min(0).optional(),
-        limit: z.number().int().positive().optional(),
+        depth: toolInteger(0).optional(),
+        limit: toolInteger(1).optional(),
         query: z.string().optional(),
         root: z.string().optional(),
         focus_files: z.array(z.string()).optional(),
@@ -483,12 +487,12 @@ function registerSession({
   server.registerTool(
     'symbol_outline',
     {
-      description: 'List file symbols, signatures, and line ranges.',
+      description: 'List file symbols and signatures.',
       annotations: readOnlyAnnotations,
       inputSchema: {
         file: z.string(),
         root: z.string().optional(),
-        limit: z.number().int().positive().optional(),
+        limit: toolInteger(1).optional(),
         query: z.string().optional(),
       },
     },
@@ -511,7 +515,7 @@ function registerSession({
   server.registerTool(
     'read_symbol',
     {
-      description: 'Read symbol bodies (Name or Parent.Name). Continue with the same arguments plus cursor.',
+      description: 'Read symbol bodies and hashes.',
       annotations: readOnlyAnnotations,
       inputSchema: {
         file: z.string(),
@@ -551,15 +555,43 @@ function registerSession({
     }),
   );
 
+  if (!readOnly) server.registerTool(
+    'edit_symbol',
+    {
+      description: 'Replace an AST declaration using its read_symbol hash.',
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+      inputSchema: {
+        file: z.string(),
+        symbol: z.string(),
+        expected_hash: z.string(),
+        replacement: z.string(),
+        root: z.string().optional(),
+      },
+    },
+    ({ file, symbol, expected_hash, replacement, root }) => track(async () => {
+      const ws = getWorkspace(root);
+      await ws.index.ensureIndexed();
+      await editSymbol(ws.symbolStore, {
+        rootDir: ws.rootDir, file, symbol, expectedHash: expected_hash, replacement,
+      }, (target) => ws.index.refreshFile(target));
+      return { content: [{ type: 'text', text: `Edited ${file}: ${symbol}` }] };
+    }),
+  );
+
   server.registerTool(
     'find_references',
     {
-      description: 'Find call and type references. Pass the declaration file for scoped matches.',
+      description: 'Find call and type references, optionally scoped by declaration file.',
       annotations: readOnlyAnnotations,
       inputSchema: {
         symbol: z.string(),
         file: z.string().optional(),
-        limit: z.number().int().positive().optional(),
+        limit: toolInteger(1).optional(),
         root: z.string().optional(),
       },
     },
