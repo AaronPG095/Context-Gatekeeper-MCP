@@ -1,6 +1,6 @@
 ---
 title: Plan - Feature: Optional Compiler-Grade Enrichment (SCIP & Passive LSP) (v1.9)
-status: in-progress
+status: shipped
 agent: Codex
 targetVersion: "1.9"
 ticket: local://CGK:CGK-Plan-SCIP-Passive-LSP-Enrichment-2026-12
@@ -14,6 +14,7 @@ reviewSession: codex-v1.9-reviewer
 reviewProvenance: session-id
 baseBranch: main
 reviewFingerprint: 897de988e09500ec0a528ac81441b0b29c0eceac434e584feeaa2b8b0c2bdb54
+pr: https://github.com/AaronPG095/ContextPlane/pull/53
 ---
 
 ## Summary
