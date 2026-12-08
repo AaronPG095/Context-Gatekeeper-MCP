@@ -4,6 +4,7 @@ import { join, relative, resolve } from 'node:path';
 import { AST_INDEX_VERSION, normalizeRelPath, type SymbolStore, type UpsertFileIndexInput } from '../store/symbols.js';
 import { extractFileAst, extractMarkdown, extractPowerShell, extractXaml } from './extract.js';
 import { detectLanguage, getParserForLang, type SupportedLang } from './parser.js';
+import type { ScipSnapshot } from './scip-import.js';
 import type Parser from 'web-tree-sitter';
 
 export interface IndexStats {
@@ -105,9 +106,10 @@ function* walkSources(rootDir: string, dir: string, rules: GitignoreRule[]): Gen
 
 /** Index supported files as one snapshot, reusing ASTs for unchanged content. */
 export async function indexWorkspace(
-  store: SymbolStore, rootDir: string, parsers?: Map<SupportedLang, Parser>,
+  store: SymbolStore, rootDir: string, parsers?: Map<SupportedLang, Parser>, scip?: ScipSnapshot,
 ): Promise<IndexStats> {
-  return refreshIndex(store, rootDir, walkSources(rootDir, rootDir, compileGitignore(rootDir)), true, undefined, parsers);
+  return refreshIndex(store, rootDir, walkSources(rootDir, rootDir, compileGitignore(rootDir)),
+    true, undefined, parsers, scip);
 }
 
 /** Reconcile one watcher path, including a moved/removed directory, against the current filesystem. */
@@ -176,8 +178,10 @@ async function refreshIndex(
   prune: boolean,
   subtree?: string,
   cachedParsers?: Map<SupportedLang, Parser>,
+  scip?: ScipSnapshot,
 ): Promise<IndexStats> {
   const generation = store.getGeneration();
+  const scipOnly = new Map(store.listScipOnlyFiles().map(({ rel_path, sha256 }) => [rel_path, sha256]));
   const seenPaths = new Set<string>();
   const parsers = cachedParsers ?? new Map<SupportedLang, Parser>();
   const files: UpsertFileIndexInput[] = [];
@@ -203,7 +207,7 @@ async function refreshIndex(
       const raw = readFileSync(fullPath);
       const sha256 = createHash('sha256').update(raw).digest('hex');
       const importPath = lang === 'go' ? goImportPath(rootDir, relPath, goModules) : undefined;
-      if (existing?.ast_version === AST_INDEX_VERSION && existing.sha256 === sha256 &&
+      if (!scipOnly.has(relPath) && existing?.ast_version === AST_INDEX_VERSION && existing.sha256 === sha256 &&
         (existing.binding_import_path ?? undefined) === importPath) {
         if (existing.mtime_ms !== mtimeMs) mtimes.push({ relPath, mtimeMs });
         skipped += 1;
@@ -243,8 +247,21 @@ async function refreshIndex(
       for (const p of parsers.values()) p.delete();
     }
   }
+  if (prune && scipOnly.size) {
+    const root = realpathSync.native(rootDir);
+    for (const [path, sha256] of scipOnly) {
+      if (seenPaths.has(path) || (subtree && path !== subtree && !path.startsWith(`${subtree}/`))) continue;
+      const full = join(root, path);
+      if (lstatSync(full, { throwIfNoEntry: false })?.isFile() && realpathSync.native(full) === full &&
+          createHash('sha256').update(readFileSync(full)).digest('hex') === sha256) {
+        seenPaths.add(path);
+      }
+    }
+  }
+  const writeScip = scip ? (await import('./scip-import.js')).writeScipSnapshot : undefined;
   const pruned = store.commitSnapshot(generation, {
     files, mtimes, seenPaths: prune ? seenPaths : undefined, subtree,
+    scip: writeScip && scip ? (db, version) => writeScip(db, scip, version) : undefined,
   });
   return { indexed: files.length, skipped, pruned, totalFiles: seenPaths.size };
 }
