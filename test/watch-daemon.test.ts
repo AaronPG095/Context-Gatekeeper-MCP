@@ -176,7 +176,9 @@ it('relays eight MCP clients to one daemon and indexes saves without an MCP requ
       });
       await client.connect(transport);
       if (index === 0) {
-        expect((await client.listTools()).tools.map((tool) => tool.name)).not.toContain('run_compact');
+        const names = (await client.listTools()).tools.map((tool) => tool.name);
+        expect(names).not.toContain('run_compact');
+        expect(names).not.toContain('edit_symbol');
       }
       const result = await client.callTool({ name: 'repo_map', arguments: { query: 'original' } });
       expect(result.isError).toBeFalsy();

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -30,7 +30,7 @@ describe('MCP stdio server & CLI proxy E2E', () => {
     }
   });
 
-  it('exposes 6 low-schema-token tools and executes compression + AST tools over stdio', async () => {
+  it('exposes 7 low-schema-token tools and executes compression + AST tools over stdio', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'cgk-mcp-e2e-'));
     tempDirs.push(dir);
     mkdirSync(join(dir, 'src'), { recursive: true });
@@ -66,11 +66,12 @@ describe('MCP stdio server & CLI proxy E2E', () => {
     const client = new Client({ name: 'cgk-test-client', version: '0.1.0' });
     await client.connect(transport);
     expect(client.getServerVersion()?.name).toBe('contextplane');
-    expect(client.getServerVersion()?.version).toBe('1.7.0');
+    expect(client.getServerVersion()?.version).toBe('1.8.0');
 
     const toolList = await client.listTools();
     const { tools } = toolList;
     expect(tools.map((t) => t.name).sort()).toEqual([
+      'edit_symbol',
       'fetch_chunk',
       'find_references',
       'read_symbol',
@@ -80,17 +81,17 @@ describe('MCP stdio server & CLI proxy E2E', () => {
     ]);
 
     for (const { name, annotations } of tools) {
-      const readOnly = name !== 'run_compact';
+      const readOnly = name !== 'run_compact' && name !== 'edit_symbol';
       expect(annotations, name).toEqual({
         readOnlyHint: readOnly,
-        destructiveHint: !readOnly,
+        destructiveHint: name === 'run_compact',
         idempotentHint: readOnly,
-        openWorldHint: !readOnly,
+        openWorldHint: name === 'run_compact',
       });
     }
 
     const schemaTokens = encode(JSON.stringify(toolList)).length;
-    expect(schemaTokens).toBeLessThan(900);
+    expect(schemaTokens, `tools/list serialized to ${schemaTokens} o200k_base tokens`).toBeLessThan(900);
 
     const impact = execFileSync(process.execPath, [
       CLI_PATH, '--root', dir, '--db', dbPath, 'impact', 'src/greeter.ts', 'Greeter',
@@ -222,6 +223,26 @@ describe('MCP stdio server & CLI proxy E2E', () => {
     });
     const refsText = (refsRes.content as Array<{ text: string }>)[0].text;
     expect(refsText).toContain('src/greeter.ts:L7');
+
+    const hash = /^## Greeter\.greet .* hash=([a-f0-9]{64})$/m.exec(readText)?.[1];
+    expect(hash).toBeDefined();
+    const edit = {
+      name: 'edit_symbol',
+      arguments: {
+        file: 'src/greeter.ts', symbol: 'Greeter.greet', expected_hash: hash,
+        replacement: 'welcome(name: string): string { return name; }',
+      },
+    };
+    const target = join(dir, 'src', 'greeter.ts');
+    const before = readFileSync(target, 'utf8');
+    expect((await client.callTool({ ...edit, arguments: { ...edit.arguments, expected_hash: '0'.repeat(64) } })).isError)
+      .toBe(true);
+    expect(readFileSync(target, 'utf8')).toBe(before);
+    expect((await client.callTool(edit)).isError).toBeFalsy();
+    const afterEdit = await client.callTool({ name: 'symbol_outline', arguments: { file: 'src/greeter.ts' } });
+    const afterEditText = (afterEdit.content as Array<{ text: string }>)[0].text;
+    expect(afterEditText).toContain('Greeter.welcome');
+    expect(afterEditText).not.toContain('Greeter.greet');
 
     // ExperimentalWarning should be suppressed cleanly.
     expect(stderrText).not.toContain('ExperimentalWarning');

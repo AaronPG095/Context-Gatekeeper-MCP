@@ -3,11 +3,12 @@
 A local-first **MCP server + CLI proxy** for coding agents (**Claude Code**, **OpenAI Codex**, **Google Antigravity / Gemini**, and **Cursor**) that cuts token burn by **89–97%** on verbose tool outputs and multi-file code exploration—without sacrificing accuracy.
 
 - **Zero native build dependencies on Windows:** Use the latest Node.js 22 release with built-in SQLite FTS5 support. Source indexing uses `web-tree-sitter` (WASM).
-- **v1.0.0:** Selective opt-in `PreToolUse` hook (`hook pre-tool-use`), CI benchmark regression gate, and npm package release prep. The six-tool `tools/list` payload stays under **900 `o200k_base` tokens**.
+- **v1.0.0:** Selective opt-in `PreToolUse` hook (`hook pre-tool-use`), CI benchmark regression gate, and npm package release prep.
+- The seven-tool `tools/list` payload stays under **900 `o200k_base` tokens**.
 
 ---
 
-## The 6 Tools
+## MCP tools
 
 | Tool | Purpose | Key Inputs |
 | :--- | :--- | :--- |
@@ -15,12 +16,15 @@ A local-first **MCP server + CLI proxy** for coding agents (**Claude Code**, **O
 | `fetch_chunk` | Retrieve exact output from an artifact by FTS5 query, inclusive line range, or the first 50 lines | `artifact_id`, `query?`, `line_range?`, `context_lines?`, `max_lines?`, `cursor?` |
 | `repo_map` | Compact overview of indexed files and exported symbols ranked with Personalized PageRank, or FTS5 symbol search via `query` | `path?`, `depth?`, `limit?`, `query?`, `root?`, `focus_files?` |
 | `symbol_outline` | Symbols, signatures, and line ranges in source order. Defaults to 80 symbols and supports case-insensitive substring filtering. | `file`, `root?`, `limit?`, `query?` |
-| `read_symbol` | Exact source body of one or more symbols (`symbol` or `symbols[]`), optionally with 1-hop callee signatures (`include_deps`) | `file`, `symbol?`, `symbols?`, `include_deps?`, `cursor?`, `root?` |
+| `read_symbol` | Source lines and SHA-256 hashes for one or more symbols, optionally with 1-hop callee signatures | `file`, `symbol?`, `symbols?`, `include_deps?`, `cursor?`, `root?` |
+| `edit_symbol` | Atomically replace one AST declaration and refresh its file in the index | `file`, `symbol`, `expected_hash`, `replacement`, `root?` |
 | `find_references` | Indexed call sites and type references | `symbol`, `file?`, `limit?`, `root?` |
 
 Pass the repository-relative declaration `file` for static matches in TypeScript/TSX, Python, Go, Rust, and C#. Scoped resolution follows static imports and aliases and skips ambiguous targets. Omitting `file` or selecting a language without scoped resolution uses name-only matching. TypeScript and TSX also follow relative re-exports and use the same resolved declarations for `read_symbol(include_deps: true)`.
 
 `repo_map` and `read_symbol` return up to 12,000 characters, including omission and continuation notices. For a continued symbol read, repeat the same arguments with the returned `cursor`. If the source changes, start again with a fresh read. A source line larger than one page continues as exact text on the next page.
+
+For `edit_symbol`, copy `hash` from the target symbol's `read_symbol` header into `expected_hash` and pass the new declaration text in `replacement`. The span follows the indexed AST node, so surrounding text such as indentation before a method or an `export` outside a declaration stays in place. Edits require a Tree-sitter AST span. Markdown, PowerShell, and XAML symbols have line-based outlines.
 
 Pass repo-relative paths in `focus_files` to rank a map around the files relevant to your task. When omitted, ranking starts from indexed Git working-tree changes. If none are indexed, it looks at the last 20 commits. If no seeds match indexed files, every indexed file is an equal starting point.
 

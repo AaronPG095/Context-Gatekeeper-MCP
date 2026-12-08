@@ -379,7 +379,7 @@ describe('TelemetryStore and stats aggregation', () => {
 
     try {
       const { tools } = await client.listTools();
-      expect(tools).toHaveLength(6);
+      expect(tools).toHaveLength(7);
       const schemaTokens = encode(JSON.stringify(tools)).length;
       expect(schemaTokens).toBeLessThan(900);
 

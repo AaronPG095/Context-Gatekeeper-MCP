@@ -98,6 +98,7 @@ export {
   type ReadSymbolsInput,
   type ReadSymbolsResult,
 } from './tools/read-symbol.js';
+export { editSymbol, type EditSymbolInput } from './tools/edit-symbol.js';
 export {
   findReferences,
   type FindReferencesInput,
