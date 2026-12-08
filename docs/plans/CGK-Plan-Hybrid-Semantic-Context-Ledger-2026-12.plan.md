@@ -1,6 +1,6 @@
 ---
 title: Plan - Feature: Opt-In Hybrid Semantic Retrieval & Session Context Ledger (v2.0)
-status: in-progress
+status: shipped
 agent: Codex
 targetVersion: "2.0"
 ticket: local://CGK:CGK-Plan-Hybrid-Semantic-Context-Ledger-2026-12
@@ -14,6 +14,7 @@ reviewSession: codex-v2.0-reviewer
 reviewProvenance: session-id
 baseBranch: main
 reviewFingerprint: d393749afcdadce1b43e699e93de7b4a1cea7000069abd33f0ae8576cf30d5c8
+pr: https://github.com/AaronPG095/ContextPlane/pull/54
 ---
 
 ## Summary
