@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createGatekeeperServer } from '../src/server.js';
 
 const CLI_PATH = resolve(process.cwd(), 'dist', 'src', 'cli.js');
+const packageVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 describe('MCP stdio server & CLI proxy E2E', () => {
   const tempDirs: string[] = [];
@@ -66,7 +67,7 @@ describe('MCP stdio server & CLI proxy E2E', () => {
     const client = new Client({ name: 'cgk-test-client', version: '0.1.0' });
     await client.connect(transport);
     expect(client.getServerVersion()?.name).toBe('contextplane');
-    expect(client.getServerVersion()?.version).toBe('2.0.0');
+    expect(client.getServerVersion()?.version).toBe(packageVersion);
 
     const toolList = await client.listTools();
     const { tools } = toolList;

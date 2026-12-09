@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { personalizedPageRank } from '../ast/pagerank.js';
-import { createRelativeModuleResolver, isTypeScript } from '../ast/typescript-bindings.js';
+import { resolveIndexImports } from '../ast/binding-resolver.js';
 import { normalizeRelPath, type SymbolStore } from '../store/symbols.js';
 import { budgetRows, RESPONSE_CHAR_BUDGET } from './response-budget.js';
 
@@ -48,17 +48,9 @@ function rankRepoMap(graph: ReturnType<SymbolStore['getRepoMapGraph']>, input: R
   const fileByPath = new Map(files.map((file, index) => [file.rel_path, index]));
   const symbolById = new Map(symbols.map((symbol, index) => [symbol.id, files.length + index]));
   const edges = Array.from({ length: files.length + symbols.length }, () => new Set<number>());
-  const typedPaths = new Set(files.filter((file) => isTypeScript(file.lang)).map((file) => file.rel_path));
-  const resolveModule = createRelativeModuleResolver(typedPaths, new Set(fileByPath.keys()));
-
-  for (const [index, file] of files.entries()) {
-    if (!file.imports) continue;
-    for (const source of JSON.parse(file.imports) as string[]) {
-      const paths = resolveModule(file.rel_path, source, file.lang === 'javascript');
-      if (paths.length !== 1) continue;
-      const target = fileByPath.get(paths[0])!;
-      if (index !== target) edges[index].add(target);
-    }
+  for (const [index, path] of resolveIndexImports(files)) {
+    const target = fileByPath.get(path)!;
+    if (index !== target) edges[index].add(target);
   }
   for (const { file_id, symbol_id } of references) {
     edges[fileById.get(file_id)!].add(symbolById.get(symbol_id)!);

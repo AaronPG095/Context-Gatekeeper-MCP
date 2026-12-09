@@ -1,8 +1,9 @@
 import type Parser from 'web-tree-sitter';
 import type { SymbolInput, SymbolRefInput } from '../store/symbols.js';
 import type { SupportedLang } from './parser.js';
-import { bindingResolverFor, type BindingMetadata } from './binding-resolver.js';
+import { languageIndexAdapterFor, type BindingMetadata } from './binding-resolver.js';
 import { declarationSpan } from './bindings/static.js';
+import { cleanComment, leadingComments, makeSignature, type AddRef, type SyntaxNode } from './syntax.js';
 import { defaultExportKind } from './typescript-bindings.js';
 
 export interface ExtractedFileAst {
@@ -12,13 +13,7 @@ export interface ExtractedFileAst {
   bindings?: BindingMetadata;
 }
 
-type SyntaxNode = Parser.SyntaxNode;
-type AddRef = (name: string | undefined, node: SyntaxNode, call?: boolean) => void;
 
-const GO_SYMBOLS = new Map([
-  ['function_declaration', 'function'], ['method_declaration', 'method'],
-  ['type_spec', 'type'], ['type_alias', 'type'], ['const_spec', 'const'], ['var_spec', 'variable'],
-]);
 const RUST_SYMBOLS = new Map([
   ['function_item', 'function'], ['function_signature_item', 'method'],
   ['struct_item', 'struct'], ['enum_item', 'enum'], ['union_item', 'union'],
@@ -69,6 +64,7 @@ export function extractFileAst(
   lang: SupportedLang,
   source: string,
   parser: Parser,
+  cacheKey?: string,
 ): ExtractedFileAst {
   const normalizedSource = source.replace(/\r\n/g, '\n');
   const lines = normalizedSource.split('\n');
@@ -105,12 +101,15 @@ export function extractFileAst(
       });
     };
 
-    if (lang === 'csharp') {
+    const adapter = languageIndexAdapterFor(lang);
+    if (adapter?.extractSymbols) {
+      adapter.extractSymbols(tree.rootNode, lines, symbols, addRef);
+    } else if (lang === 'csharp') {
       walkCSharp(tree.rootNode, lines, undefined, symbols, addRef);
     } else if (lang === 'python') {
       walkPython(tree.rootNode, lines, undefined, symbols, addRef);
-    } else if (lang === 'go' || lang === 'rust') {
-      walkGoOrRust(tree.rootNode, lang, lines, undefined, symbols, addRef);
+    } else if (lang === 'rust') {
+      walkRust(tree.rootNode, lines, undefined, symbols, addRef);
     } else {
       walkTypeScript(tree.rootNode, lines, undefined, false, symbols, addRef);
     }
@@ -119,46 +118,15 @@ export function extractFileAst(
       symbols,
       refs,
       lineCount: lines.length,
-      bindings: bindingResolverFor(lang)?.extract(tree.rootNode, lines, refs, symbols),
+      bindings: adapter?.extract(tree.rootNode, lines, refs, symbols, cacheKey),
     };
   } finally {
     tree.delete();
   }
 }
 
-function makeSignature(node: SyntaxNode, lines: string[]): string {
-  const firstLine = (lines[node.startPosition.row] ?? '').trim();
-  const cleaned = firstLine.replace(/\{\s*$/, '').trim();
-  return cleaned.length > 160 ? `${cleaned.slice(0, 157)}...` : cleaned;
-}
-
 function getFieldText(node: SyntaxNode, field: string): string | undefined {
   return node.childForFieldName(field)?.text;
-}
-
-function cleanComment(text: string): string {
-  return text.replace(/^(?:\/\*+!?|<#|<!--)/, '').replace(/(?:\*\/|#>|-->)$/, '')
-    .split('\n')
-    .map((line) => line.trim().replace(/^(?:\/\/[/!]?|#|\*)\s?/, '').trim())
-    .join('\n')
-    .trim();
-}
-
-function leadingComments(node: SyntaxNode): string | undefined {
-  let start = node;
-  const comments: string[] = [];
-  for (let prev = node.previousNamedSibling; prev; prev = prev.previousNamedSibling) {
-    if (start.startPosition.row - prev.endPosition.row > 1) break;
-    if (prev.type === 'attribute_item') {
-      start = prev;
-      continue;
-    }
-    if (!/^(?:comment|line_comment|block_comment)$/.test(prev.type)) break;
-    if (prev.previousNamedSibling?.endPosition.row === prev.startPosition.row) break;
-    comments.unshift(cleanComment(prev.text));
-    start = prev;
-  }
-  return comments.join('\n').trim() || undefined;
 }
 
 function pythonDocstring(node: SyntaxNode): string | undefined {
@@ -174,43 +142,33 @@ function pythonDocstring(node: SyntaxNode): string | undefined {
   return leadingComments(node.parent?.type === 'decorated_definition' ? node.parent : node);
 }
 
-function walkGoOrRust(
+function walkRust(
   node: SyntaxNode,
-  lang: 'go' | 'rust',
   lines: string[],
   scope: string | undefined,
   symbols: SymbolInput[],
   addRef: AddRef,
   insideFunction = false,
 ): void {
-  const go = lang === 'go';
-  const kind = (go ? GO_SYMBOLS : RUST_SYMBOLS).get(node.type);
-  const params = node.childForFieldName('receiver');
-  const receiver = params?.firstNamedChild?.childForFieldName('type')?.text;
-  const owner = receiver?.replace(/^\*/, '').split('[')[0] ?? scope;
+  const kind = RUST_SYMBOLS.get(node.type);
+  const owner = scope;
   const nameNode = node.childForFieldName('name');
 
   if (kind && nameNode && !insideFunction) {
     const name = nameNode.text;
     const qualifiedName = owner ? owner + '.' + name : name;
-    const declaration = go && /_spec$|^type_alias$/.test(node.type) &&
-      node.parent?.startPosition.row === node.startPosition.row ? node.parent : node;
-    const names = go ? node.childrenForFieldName('name') : [nameNode];
-    for (const declaredName of names) {
-      symbols.push({
-        name: declaredName.text,
-        qualifiedName: owner ? owner + '.' + declaredName.text : declaredName.text,
-        kind: kind === 'function' && owner && node.parent?.parent?.type !== 'mod_item' ? 'method' : kind,
-        signature: makeSignature(declaration, lines),
-        docstring: leadingComments(declaration),
-        isExported: go ? /^\p{Lu}/u.test(declaredName.text) :
-          node.namedChildren.some((child) => child.type === 'visibility_modifier'),
-        startLine: node.startPosition.row + 1,
-        endLine: node.endPosition.row + 1,
-        parentQualifiedName: owner,
-        declaration: declarationSpan(node, declaredName),
-      });
-    }
+    symbols.push({
+      name,
+      qualifiedName,
+      kind: kind === 'function' && owner && node.parent?.parent?.type !== 'mod_item' ? 'method' : kind,
+      signature: makeSignature(node, lines),
+      docstring: leadingComments(node),
+      isExported: node.namedChildren.some((child) => child.type === 'visibility_modifier'),
+      startLine: node.startPosition.row + 1,
+      endLine: node.endPosition.row + 1,
+      parentQualifiedName: owner,
+      declaration: declarationSpan(node, nameNode),
+    });
     scope = qualifiedName;
   } else if (node.type === 'impl_item') {
     const type = node.childForFieldName('type');
@@ -233,7 +191,7 @@ function walkGoOrRust(
 
   const inBody = insideFunction || kind === 'function' || kind === 'method';
   for (const child of node.namedChildren) {
-    walkGoOrRust(child, lang, lines, scope, symbols, addRef, inBody);
+    walkRust(child, lines, scope, symbols, addRef, inBody);
   }
 }
 

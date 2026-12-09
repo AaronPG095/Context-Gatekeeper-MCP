@@ -1,8 +1,8 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
+import type { ScipDocumentFacts, ScipSnapshot } from '../store/scip-snapshot.js';
 import { z } from 'zod';
-import { decodeScip, type ScipDocument, type ScipRelationship, type ScipSymbol } from './scip-protobuf.js';
+import { decodeScip, type ScipDocument, type ScipSymbol } from './scip-protobuf.js';
 import { sha256 } from './symbol-span.js';
 
 const coordinate = z.number().int().nonnegative();
@@ -141,7 +141,7 @@ function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-export function readScipIndex(rootDir: string, file: string): ImportDocument[] {
+export function readScipIndex(rootDir: string, file: string): ScipSnapshot {
   const bytes = readFileSync(file);
   const json = file.toLowerCase().endsWith('.json');
   const documents = json
@@ -154,131 +154,54 @@ export function readScipIndex(rootDir: string, file: string): ImportDocument[] {
   const root = realpathSync.native(rootDir);
   const snapshot = documents.map((document) => prepareDocument(root, document)).sort((a, b) => compare(a.path, b.path));
   if (new Set(snapshot.map(({ path }) => path)).size !== snapshot.length) throw new Error('Duplicate SCIP documents');
-  return snapshot;
+  return snapshot.map(prepareFacts);
 }
-
-export type ScipSnapshot = ReturnType<typeof readScipIndex>;
 
 const kinds: Record<number, string> = {
   7: 'class', 8: 'constant', 9: 'constructor', 11: 'enum', 15: 'field', 17: 'function',
   21: 'interface', 26: 'method', 66: 'method',
 };
 
-/** Apply one compiler snapshot inside the SymbolStore write transaction. */
-export function writeScipSnapshot(db: DatabaseSync, documents: ScipSnapshot, astVersion: number): void {
-  db.exec(`
-    DELETE FROM symbol_refs WHERE ts_binding = 'scip';
-    DELETE FROM symbols WHERE id IN (SELECT symbol_id FROM scip_symbols WHERE added = 1);
-    DELETE FROM scip_symbols;
-  `);
-  const previous = db.prepare('SELECT f.id, f.rel_path FROM files f JOIN scip_files sf ON sf.file_id = f.id').all();
-  const importedPaths = new Set(documents.map(({ path }) => path));
-  const deleteFile = db.prepare('DELETE FROM files WHERE id = ?');
-  for (const { id, rel_path } of previous) if (!importedPaths.has(String(rel_path))) deleteFile.run(id);
-
-  const fileByPath = db.prepare('SELECT id, sha256 FROM files WHERE rel_path = ?');
-  const scipOnly = db.prepare('SELECT 1 FROM scip_files WHERE file_id = ?');
-  const addFile = db.prepare(`INSERT INTO files (rel_path, lang, sha256, mtime_ms, line_count, indexed_at, ast_version)
-    VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`);
-  const markFile = db.prepare('INSERT INTO scip_files VALUES (?)');
-  const findSymbol = db.prepare(`SELECT id, name FROM symbols WHERE file_id = ? AND ts_name_offset = ?
-    AND name = ? ORDER BY id LIMIT 2`);
-  const addSymbol = db.prepare(`INSERT INTO symbols (file_id, name, qualified_name, kind, signature, docstring,
-    is_exported, start_line, end_line, ts_name_offset, ts_start_offset, ts_end_offset)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-  const mapSymbol = db.prepare('INSERT INTO scip_symbols VALUES (?, ?, ?, ?)');
-  const addRelationship = db.prepare(`INSERT INTO scip_relationships VALUES (?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT DO UPDATE SET reference = max(reference, excluded.reference),
-      implementation = max(implementation, excluded.implementation),
-      type_definition = max(type_definition, excluded.type_definition), definition = max(definition, excluded.definition)`);
-  const fileIds = new Map<string, number>();
-  const targets = new Map<string, Map<number, string>>();
-  const aliases = new Map<string, Set<string>>();
-
-  for (const doc of documents) {
-    let existing = fileByPath.get(doc.path);
-    if (existing && existing.sha256 !== doc.hash) {
-      if (!scipOnly.get(existing.id)) throw new Error(`Source changed during SCIP import: ${doc.path}`);
-      deleteFile.run(existing.id);
-      existing = undefined;
+function prepareFacts({ path, lang, hash, mtime, lines, occurrences, symbols }: ImportDocument): ScipDocumentFacts {
+  const definitions = new Map<string, ScipDocumentFacts['definitions'][number]>();
+  const references: ScipDocumentFacts['references'] = [];
+  for (const occurrence of occurrences) {
+    const { id, start, spelling, snippet, definition } = occurrence;
+    const local = id.startsWith('[');
+    if (!definition) {
+      references.push({ id, name: spelling || id, local, offset: start.offset,
+        line: start.line, column: start.column, snippet });
+      continue;
     }
-    const file = existing ?? addFile.get(doc.path, doc.lang, doc.hash, doc.mtime, doc.lines, Date.now(), astVersion)!;
-    const fileId = Number(file.id);
-    if (!existing) markFile.run(fileId);
-    fileIds.set(doc.path, fileId);
-    const defined = new Set<string>();
-    for (const o of doc.occurrences) {
-      if (!o.definition || defined.has(o.id)) continue;
-      defined.add(o.id);
-      const info = doc.symbols.get(o.id);
-      const name = info?.displayName || o.spelling || info?.symbol || o.id;
-      const candidates = findSymbol.all(fileId, o.start.offset, name);
-      const match = candidates.length === 1 ? candidates[0] : undefined;
-      const extent = o.enclosing ?? o;
-      const kind = typeof info?.kind === 'string' ? info.kind.toLowerCase() : kinds[info?.kind ?? 0];
-      const symbolId = match ? Number(match.id) : Number(addSymbol.run(
-        fileId, name, o.id, kind ?? (/\([^)]*\)\.$/.test(o.id) ? 'method' : 'symbol'),
-        info?.signatureDocumentation?.text || o.snippet, info?.documentation?.join('\n\n') ?? '',
-        Number(!o.id.startsWith('[')), extent.start.line,
-        Math.max(extent.start.line, extent.end.line - Number(extent.end.column === 1)),
-        o.start.offset, extent.start.offset, extent.end.offset,
-      ).lastInsertRowid);
-      mapSymbol.run(fileId, o.id, symbolId, Number(!match));
-      const entries = targets.get(o.id) ?? new Map<number, string>();
-      entries.set(symbolId, name);
-      targets.set(o.id, entries);
-    }
-    for (const [id, info] of [...doc.symbols].sort(([a], [b]) => compare(a, b))) {
-      if (!defined.has(id)) mapSymbol.run(fileId, id, null, 0);
-      for (const rel of info.relationships ?? []) {
-        if (!rel.symbol) continue;
-        const target = symbolKey(doc.path, rel.symbol);
-        const flag = (key: keyof ScipRelationship) => Number(rel[key] === true);
-        addRelationship.run(fileId, id, target, flag('isReference'), flag('isImplementation'),
-          flag('isTypeDefinition'), flag('isDefinition'));
-        if (rel.isDefinition) {
-          const definitions = aliases.get(id) ?? new Set<string>();
-          definitions.add(target);
-          aliases.set(id, definitions);
-        }
-      }
-    }
+    if (definitions.has(id)) continue;
+    const info = symbols.get(id);
+    const extent = occurrence.enclosing ?? occurrence;
+    const kind = typeof info?.kind === 'string' ? info.kind.toLowerCase() : kinds[info?.kind ?? 0];
+    definitions.set(id, {
+      id,
+      name: info?.displayName || spelling || info?.symbol || id,
+      kind: kind ?? (/\([^)]*\)\.$/.test(id) ? 'method' : 'symbol'),
+      signature: info?.signatureDocumentation?.text || snippet,
+      docstring: info?.documentation?.join('\n\n') ?? '',
+      exported: !local,
+      nameOffset: start.offset,
+      startOffset: extent.start.offset,
+      endOffset: extent.end.offset,
+      startLine: extent.start.line,
+      endLine: Math.max(extent.start.line, extent.end.line - Number(extent.end.column === 1)),
+    });
   }
 
-  const astSite = db.prepare(`SELECT r.id, r.call_offset, r.scoped_only FROM symbol_refs r
-    WHERE r.file_id = ? AND r.line_no = ? AND coalesce(r.callee_col, r.col_no) = ?
-      AND r.ts_binding IS NOT 'scip'`);
-  const addRef = db.prepare(`INSERT INTO symbol_refs (file_id, symbol_name, line_no, col_no, snippet, scoped_only,
-    ts_binding, ts_offset, call_offset, target_symbol_id) VALUES (?, ?, ?, ?, ?, ?, 'scip', ?, ?, ?)`);
-  const override = db.prepare('INSERT INTO scip_overrides VALUES (?, ?)');
-  for (const doc of documents) {
-    const fileId = fileIds.get(doc.path)!;
-    const seen = new Set<string>();
-    for (const o of doc.occurrences) {
-      if (o.definition) continue;
-      const key = JSON.stringify([o.start.offset, o.id]);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const definitions = new Map<number, string>();
-      const visited = new Set<string>();
-      const pending = [o.id];
-      for (const id of pending) {
-        if (visited.has(id)) continue;
-        visited.add(id);
-        for (const [target, name] of targets.get(id) ?? []) definitions.set(target, name);
-        for (const alias of aliases.get(id) ?? []) pending.push(alias);
-      }
-      const sites = astSite.all(fileId, o.start.line, o.start.column);
-      const [target, name] = definitions.size === 1 ? [...definitions][0] : [null, o.spelling || o.id];
-      const call = target !== null ? sites.find((site) => site.call_offset !== null)?.call_offset ?? null : null;
-      const visibleByName = sites.length ? sites.some((site) => site.scoped_only === 0) : !o.id.startsWith('[');
-      const { lastInsertRowid } = addRef.run(
-        fileId, name, o.start.line, o.start.column, o.snippet, Number(target === null || !visibleByName),
-        o.start.offset, call, target,
-      );
-      if (target !== null) {
-        for (const site of sites) override.run(site.id, lastInsertRowid);
-      }
-    }
-  }
+  return {
+    path, lang, hash, mtime, lines,
+    definitions: [...definitions.values()],
+    references,
+    symbols: [...symbols.keys()].sort(compare),
+    relationships: [...symbols].flatMap(([id, info]) =>
+      (info.relationships ?? []).filter((rel) => rel.symbol).map((rel) => ({
+        id, target: symbolKey(path, rel.symbol), reference: rel.isReference === true,
+        implementation: rel.isImplementation === true,
+        typeDefinition: rel.isTypeDefinition === true, definition: rel.isDefinition === true,
+      }))),
+  };
 }

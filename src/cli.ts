@@ -180,9 +180,9 @@ async function runStatsCli(
   dbPath?: string,
 ): Promise<void> {
   const [
-    { getDefaultDbPath },
-    { aggregateStats, formatStatsReport, formatStatsSuggestions, listCacheDbPaths, pruneStaleCacheDbs },
-  ] = await Promise.all([import('./store/db.js'), import('./store/telemetry.js')]);
+    { telemetryDbPaths },
+    { aggregateStats, formatStatsReport, formatStatsSuggestions, pruneStaleCacheDbs },
+  ] = await Promise.all([import('./store/telemetry-query.js'), import('./store/telemetry.js')]);
 
   let all = false;
   let json = false;
@@ -220,7 +220,7 @@ async function runStatsCli(
   }
 
   const sinceMs = days ? Date.now() - days * 86_400_000 : undefined;
-  const targets = all || (suggestions && !dbPath) ? listCacheDbPaths() : [dbPath ?? getDefaultDbPath(rootDir)];
+  const targets = telemetryDbPaths(rootDir, dbPath, all || (suggestions && !dbPath) ? 'cache' : 'workspace');
   const summary = aggregateStats(targets, { sinceMs, suggestions, rule, limit });
 
   if (summary.suggestions) {
@@ -246,9 +246,9 @@ async function runLedgerCli(args: string[], rootDir: string, dbPath?: string): P
       throw new Error('Usage: contextplane [--root <dir>] [--db <path>] ledger [--session <id>] [--all] [--json]');
     }
   }
-  const [{ getDefaultDbPath }, { listCacheDbPaths }, { formatSessionLedger, readSessionLedger }] =
-    await Promise.all([import('./store/db.js'), import('./store/telemetry.js'), import('./store/ledger.js')]);
-  const paths = [dbPath ?? getDefaultDbPath(rootDir), ...(all ? listCacheDbPaths() : [])];
+  const [{ telemetryDbPaths }, { formatSessionLedger, readSessionLedger }] =
+    await Promise.all([import('./store/telemetry-query.js'), import('./store/ledger.js')]);
+  const paths = telemetryDbPaths(rootDir, dbPath, all ? 'both' : 'workspace');
   const ledger = readSessionLedger(paths, sessionId ?? (process.env.CONTEXTPLANE_SESSION_ID?.trim() || undefined));
   console.log(json ? JSON.stringify(ledger, null, 2) : formatSessionLedger(ledger));
 }
@@ -273,22 +273,20 @@ async function runCliProxy(
     { getDefaultDbPath, openDatabase },
     { TelemetryStore },
     { newSessionId },
-    { fetchChunk },
-    { runCompact },
+    { measuredFetchChunk, measuredRunCompact },
   ] = await Promise.all([
     import('./store/artifacts.js'),
     import('./store/db.js'),
     import('./store/telemetry.js'),
     import('./store/ledger.js'),
-    import('./tools/fetch-chunk.js'),
-    import('./tools/run-compact.js'),
+    import('./tools/measured-artifacts.js'),
   ]);
 
   const resolvedDb = dbPath ?? getDefaultDbPath(rootDir);
   const db = openDatabase(resolvedDb);
   const store = new ArtifactStore(db);
   const telemetry = new TelemetryStore(db);
-  const sessionId = newSessionId();
+  const measurement = { artifactStore: store, telemetryStore: telemetry, sessionId: newSessionId() };
   try {
     telemetry.setMeta('root_dir', rootDir);
   } catch {
@@ -305,30 +303,14 @@ async function runCliProxy(
         process.exitCode = 1;
         return;
       }
-      const started = Date.now();
-      const res = await runCompact(store, {
+      const { result, text } = await measuredRunCompact(measurement, {
         command,
         cwd: rootDir,
         // Windows PowerShell's native argument binder can drop empty arguments and quotes.
         argv: process.platform === 'win32' && args.length > 1 ? args : undefined,
-      });
-      const header = `artifact_id=${res.artifact_id} exit=${res.exit_code} rule=${res.rule}`;
-      const text = `${header}\n${res.summary}\n`;
+      }, 'cli');
       process.stdout.write(text);
-      try {
-        telemetry.recordEvent({
-          tool: 'run_compact',
-          sessionId,
-          target: res.rule,
-          artifactId: res.artifact_id,
-          baselineChars: store.getArtifact(res.artifact_id)?.raw_chars ?? 0,
-          returnedChars: text.length,
-          durationMs: Date.now() - started,
-        });
-      } catch {
-        // Telemetry must never break CLI proxy.
-      }
-      process.exitCode = res.exit_code;
+      process.exitCode = result.exit_code;
       return;
     }
 
@@ -358,30 +340,15 @@ async function runCliProxy(
         }
       }
 
-      const started = Date.now();
-      const res = fetchChunk(store, {
+      const text = measuredFetchChunk(measurement, {
         artifact_id: artifactId,
         query,
         line_range: lineRange,
         context_lines: contextLines,
         max_lines: maxLines,
         cursor,
-      });
-      const text = `${res.content}\n`;
+      }, 'cli');
       process.stdout.write(text);
-      try {
-        telemetry.recordEvent({
-          tool: 'fetch_chunk',
-          sessionId,
-          target: res.mode,
-          artifactId,
-          baselineChars: 0,
-          returnedChars: text.length,
-          durationMs: Date.now() - started,
-        });
-      } catch {
-        // Telemetry must never break CLI proxy.
-      }
       return;
     }
 

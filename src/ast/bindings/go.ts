@@ -1,6 +1,10 @@
-import { posix } from 'node:path';
+import { lstatSync, readFileSync } from 'node:fs';
+import { join, posix } from 'node:path';
+import type { LanguageIndexAdapter } from '../binding-resolver.js';
+import { leadingComments, makeSignature, type AddRef, type SyntaxNode } from '../syntax.js';
+import type { SymbolInput } from '../../store/symbols.js';
 import {
-  bind, collectBindings, field, scope, simplePath, staticResolver, visible,
+  bind, collectBindings, declarationSpan, field, scope, simplePath, staticResolver, visible,
   type Node, type Scope,
 } from './static.js';
 
@@ -10,7 +14,83 @@ const BLOCKS = new Set(['block', 'if_statement', 'for_statement', 'expression_sw
   'type_switch_statement', 'select_statement', 'expression_case', 'type_case', 'communication_case']);
 type GoScope = Scope<string>;
 
-export const goBindingResolver = staticResolver('go', (root, lines, refs, symbols) => {
+const GO_SYMBOLS = new Map([
+  ['function_declaration', 'function'], ['method_declaration', 'method'],
+  ['type_spec', 'type'], ['type_alias', 'type'], ['const_spec', 'const'], ['var_spec', 'variable'],
+]);
+function goImportPath(rootDir: string, relPath: string, modules: Map<string, string | undefined>): string | undefined {
+  const parts = relPath.split('/').slice(0, -1);
+  for (let depth = parts.length; depth >= 0; depth -= 1) {
+    const directory = parts.slice(0, depth).join('/');
+    if (!modules.has(directory)) {
+      const manifest = join(rootDir, directory, 'go.mod');
+      const stat = lstatSync(manifest, { throwIfNoEntry: false });
+      const text = stat?.isFile() ? readFileSync(manifest, 'utf8') : '';
+      const module = /^\s*module[ \t]+(?:"([^"\s]+)"|([^\s"]+))/m.exec(text);
+      modules.set(directory, module ? module[1] ?? module[2] : stat ? '' : undefined);
+    }
+    const module = modules.get(directory);
+    if (module !== undefined) return module ? [module, ...parts.slice(depth)].join('/') : undefined;
+  }
+}
+
+function walkGo(
+  node: SyntaxNode,
+  lines: string[],
+  scope: string | undefined,
+  symbols: SymbolInput[],
+  addRef: AddRef,
+  insideFunction = false,
+): void {
+  const kind = GO_SYMBOLS.get(node.type);
+  const params = node.childForFieldName('receiver');
+  const receiver = params?.firstNamedChild?.childForFieldName('type')?.text;
+  const owner = receiver?.replace(/^\*/, '').split('[')[0] ?? scope;
+  const nameNode = node.childForFieldName('name');
+
+  if (kind && nameNode && !insideFunction) {
+    const name = nameNode.text;
+    const qualifiedName = owner ? owner + '.' + name : name;
+    const declaration = /_spec$|^type_alias$/.test(node.type) &&
+      node.parent?.startPosition.row === node.startPosition.row ? node.parent : node;
+    const names = node.childrenForFieldName('name');
+    for (const declaredName of names) {
+      symbols.push({
+        name: declaredName.text,
+        qualifiedName: owner ? owner + '.' + declaredName.text : declaredName.text,
+        kind: kind === 'function' && owner ? 'method' : kind,
+        signature: makeSignature(declaration, lines),
+        docstring: leadingComments(declaration),
+        isExported: /^\p{Lu}/u.test(declaredName.text),
+        startLine: node.startPosition.row + 1,
+        endLine: node.endPosition.row + 1,
+        parentQualifiedName: owner,
+        declaration: declarationSpan(node, declaredName),
+      });
+    }
+    scope = qualifiedName;
+  }
+
+  if (node.type === 'call_expression') {
+    let target = node.childForFieldName('function');
+    if (target?.type === 'generic_function') target = target.childForFieldName('function');
+    if (target) {
+      const name = target.childForFieldName('field') ?? target.childForFieldName('name') ?? target;
+      if (/^(?:identifier|field_identifier|type_identifier)$/.test(name.type)) {
+        addRef(name.text, name);
+      }
+    }
+  } else if (node.type === 'type_identifier' && !node.parent?.childForFieldName('name')?.equals(node)) {
+    addRef(node.text, node);
+  }
+
+  const inBody = insideFunction || kind === 'function' || kind === 'method';
+  for (const child of node.namedChildren) {
+    walkGo(child, lines, scope, symbols, addRef, inBody);
+  }
+}
+
+const binding = staticResolver('go', (root, lines, refs, symbols) => {
   const packageName = root.namedChildren.find((node) => node.type === 'package_clause')?.firstNamedChild?.text;
   const collector = collectBindings(lines, refs, symbols);
   const file = scope<string>();
@@ -105,3 +185,18 @@ export const goBindingResolver = staticResolver('go', (root, lines, refs, symbol
     },
   };
 });
+
+export const goIndexAdapter: LanguageIndexAdapter = {
+  ...binding,
+  invalidatesOn: (path) => posix.basename(path) === 'go.mod',
+  createCacheKey(rootDir) {
+    const modules = new Map<string, string | undefined>();
+    return (path) => goImportPath(rootDir, path, modules);
+  },
+  extractSymbols(root, lines, symbols, addRef) {
+    walkGo(root, lines, undefined, symbols, addRef);
+  },
+  extract(root, lines, refs, symbols, importPath) {
+    return { ...binding.extract(root, lines, refs, symbols), importPath };
+  },
+};
