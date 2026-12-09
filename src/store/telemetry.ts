@@ -1,8 +1,11 @@
-import { existsSync, readdirSync, rmSync } from 'node:fs';
-import path, { basename, join, win32 } from 'node:path';
+import { existsSync, rmSync } from 'node:fs';
+import path, { basename, win32 } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { selectRule } from '../compress/registry.js';
 import { getCacheDir, openDatabase } from './db.js';
+import { listCacheDbPaths, TelemetryQuery } from './telemetry-query.js';
+
+export { listCacheDbPaths } from './telemetry-query.js';
 
 export type ToolName =
   | 'run_compact'
@@ -127,8 +130,6 @@ function calcSavedPct(baselineTokens: number, savedTokens: number): number {
   return Math.round((savedTokens / baselineTokens) * 1000) / 10;
 }
 
-export const EVENT_RULE = "CASE WHEN tool = 'run_compact' THEN target ELSE rule END";
-
 function getRepoPath(rootDir: string) {
   const paths = /^(?:[a-z]:[\\/]|\\\\)/i.test(rootDir) ||
     (rootDir.startsWith('//') && win32.isAbsolute(rootDir)) ? win32 : path;
@@ -210,30 +211,9 @@ export class TelemetryStore {
 
   getSummary(dbPath: string, options: StatsOptions = {}): RepoStatsSummary {
     const sinceMs = options.sinceMs ?? 0;
-    const rootDir = this.getMeta('root_dir') ?? dbPath;
-
-    const toolRows = this.db
-      .prepare(
-        `SELECT
-           tool,
-           COUNT(*) AS calls,
-           SUM(measurement = 'legacy_mixed') AS legacy_calls,
-           COALESCE(SUM(baseline_chars), 0) AS baseline_chars,
-           COALESCE(SUM(returned_chars), 0) AS returned_chars,
-           COALESCE(AVG(duration_ms), 0) AS avg_duration_ms
-         FROM tool_events
-         WHERE created_at >= ?
-         GROUP BY tool
-         ORDER BY calls DESC, tool ASC`,
-      )
-      .all(sinceMs) as Array<{
-      tool: string;
-      calls: number;
-      legacy_calls: number;
-      baseline_chars: number;
-      returned_chars: number;
-      avg_duration_ms: number;
-    }>;
+    const query = new TelemetryQuery(this.db);
+    const rootDir = query.rootDirectory(dbPath);
+    const toolRows = query.eventTotals('tool', { sinceMs });
 
     const byTool: ToolStatsRow[] = toolRows.map((row) => {
       const baselineTokens = estimateTokens(row.baseline_chars);
@@ -252,26 +232,7 @@ export class TelemetryStore {
       };
     });
 
-    const ruleRows = this.db
-      .prepare(
-        `SELECT
-           ${EVENT_RULE} AS attributed_rule,
-           COUNT(*) AS calls,
-           SUM(tool = 'run_compact') AS runs,
-           COALESCE(SUM(baseline_chars), 0) AS baseline_chars,
-           COALESCE(SUM(returned_chars), 0) AS returned_chars
-         FROM tool_events
-         WHERE (tool = 'run_compact' OR rule IS NOT NULL) AND created_at >= ?
-         GROUP BY attributed_rule
-         ORDER BY calls DESC, attributed_rule ASC`,
-      )
-      .all(sinceMs) as Array<{
-      attributed_rule: string;
-      calls: number;
-      runs: number;
-      baseline_chars: number;
-      returned_chars: number;
-    }>;
+    const ruleRows = query.eventTotals('rule', { sinceMs });
 
     const matchingRules = ruleRows.filter((row) =>
       options.rule === undefined || row.attributed_rule === options.rule,
@@ -281,7 +242,7 @@ export class TelemetryStore {
       const returnedTokens = estimateTokens(row.returned_chars);
       const savedTokens = baselineTokens - returnedTokens;
       return {
-        rule: row.attributed_rule,
+        rule: row.attributed_rule!,
         calls: row.calls,
         baselineChars: row.baseline_chars,
         returnedChars: row.returned_chars,
@@ -292,24 +253,7 @@ export class TelemetryStore {
       };
     });
 
-    const heavyRows = this.db
-      .prepare(
-        `SELECT tool, target, artifact_id, measurement, baseline_chars, returned_chars, duration_ms, created_at
-         FROM tool_events
-         WHERE created_at >= ? AND (? IS NULL OR (${EVENT_RULE}) = ?)
-         ORDER BY returned_chars DESC, created_at DESC
-         LIMIT 5`,
-      )
-      .all(sinceMs, options.rule ?? null, options.rule ?? null) as Array<{
-      tool: string;
-      target: string;
-      artifact_id: string | null;
-      measurement: HeavyCallRow['measurement'];
-      baseline_chars: number;
-      returned_chars: number;
-      duration_ms: number;
-      created_at: number;
-    }>;
+    const heavyRows = query.heavyCalls(sinceMs, options.rule);
 
     const repoLabel = getRepoPath(rootDir).name;
     const topHeavyCalls: HeavyCallRow[] = heavyRows.map((row) => ({
@@ -353,17 +297,6 @@ export class TelemetryStore {
 }
 
 /**
- * Lists all `.db` files inside the ContextPlane cache directory.
- */
-export function listCacheDbPaths(cacheDir: string = getCacheDir()): string[] {
-  if (!existsSync(cacheDir)) return [];
-  return readdirSync(cacheDir, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.db'))
-    .map((entry) => join(cacheDir, entry.name))
-    .sort();
-}
-
-/**
  * Aggregates local telemetry summaries across one or more SQLite cache databases.
  */
 export function aggregateStats(
@@ -384,14 +317,7 @@ export function aggregateStats(
       const store = new TelemetryStore(db);
       repos.push(store.getSummary(dbPath, options));
       if (options.suggestions) {
-        const artifacts = db.prepare(
-          `SELECT id, command, cwd, raw_bytes, summary_bytes, created_at, rule, summary_text
-           FROM artifacts
-           WHERE created_at >= ?`,
-        ).iterate(options.sinceMs ?? 0) as Iterable<ArtifactSuggestion & {
-          rule: string | null;
-          summary_text: string;
-        }>;
+        const artifacts = new TelemetryQuery(db).artifactSummaries(options.sinceMs ?? 0);
         for (const { rule, summary_text, ...artifact } of artifacts) {
           const currentRule = rule ?? selectRule(artifact.command);
           // Legacy artifacts predate the search rule and can have headerless summaries.

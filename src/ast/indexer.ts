@@ -2,9 +2,10 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { AST_INDEX_VERSION, normalizeRelPath, type SymbolStore, type UpsertFileIndexInput } from '../store/symbols.js';
+import { languageIndexAdapterFor } from './binding-resolver.js';
 import { extractFileAst, extractMarkdown, extractPowerShell, extractXaml } from './extract.js';
 import { detectLanguage, getParserForLang, type SupportedLang } from './parser.js';
-import type { ScipSnapshot } from './scip-import.js';
+import type { ScipSnapshot } from '../store/scip-snapshot.js';
 import type Parser from 'web-tree-sitter';
 
 export interface IndexStats {
@@ -71,22 +72,6 @@ function isIgnored(relPath: string, isDir: boolean, rules: GitignoreRule[]): boo
 interface SourcePath {
   relPath: string;
   lang: SupportedLang;
-}
-
-function goImportPath(rootDir: string, relPath: string, modules: Map<string, string | undefined>): string | undefined {
-  const parts = relPath.split('/').slice(0, -1);
-  for (let depth = parts.length; depth >= 0; depth -= 1) {
-    const directory = parts.slice(0, depth).join('/');
-    if (!modules.has(directory)) {
-      const manifest = join(rootDir, directory, 'go.mod');
-      const stat = lstatSync(manifest, { throwIfNoEntry: false });
-      const text = stat?.isFile() ? readFileSync(manifest, 'utf8') : '';
-      const module = /^\s*module[ \t]+(?:"([^"\s]+)"|([^\s"]+))/m.exec(text);
-      modules.set(directory, module ? module[1] ?? module[2] : stat ? '' : undefined);
-    }
-    const module = modules.get(directory);
-    if (module !== undefined) return module ? [module, ...parts.slice(depth)].join('/') : undefined;
-  }
 }
 
 function* walkSources(rootDir: string, dir: string, rules: GitignoreRule[]): Generator<SourcePath> {
@@ -186,7 +171,7 @@ async function refreshIndex(
   const parsers = cachedParsers ?? new Map<SupportedLang, Parser>();
   const files: UpsertFileIndexInput[] = [];
   const mtimes: Array<{ relPath: string; mtimeMs: number }> = [];
-  const goModules = new Map<string, string | undefined>();
+  const cacheKeys = new Map<SupportedLang, ((path: string) => string | undefined) | undefined>();
   let skipped = 0;
 
   const getCachedParser = async (lang: SupportedLang): Promise<Parser> => {
@@ -206,9 +191,12 @@ async function refreshIndex(
       const existing = store.getFileMeta(relPath);
       const raw = readFileSync(fullPath);
       const sha256 = createHash('sha256').update(raw).digest('hex');
-      const importPath = lang === 'go' ? goImportPath(rootDir, relPath, goModules) : undefined;
+      if (!cacheKeys.has(lang)) {
+        cacheKeys.set(lang, languageIndexAdapterFor(lang)?.createCacheKey?.(rootDir));
+      }
+      const cacheKey = cacheKeys.get(lang)?.(relPath);
       if (!scipOnly.has(relPath) && existing?.ast_version === AST_INDEX_VERSION && existing.sha256 === sha256 &&
-        (existing.binding_import_path ?? undefined) === importPath) {
+        (existing.binding_import_path ?? undefined) === cacheKey) {
         if (existing.mtime_ms !== mtimeMs) mtimes.push({ relPath, mtimeMs });
         skipped += 1;
         continue;
@@ -227,10 +215,9 @@ async function refreshIndex(
           extracted = extractXaml(source);
           break;
         default:
-          extracted = extractFileAst(lang, source, await getCachedParser(lang));
+          extracted = extractFileAst(lang, source, await getCachedParser(lang), cacheKey);
       }
 
-      if (extracted.bindings && 'entries' in extracted.bindings && importPath) extracted.bindings.importPath = importPath;
       files.push({
         relPath,
         lang,
@@ -258,10 +245,9 @@ async function refreshIndex(
       }
     }
   }
-  const writeScip = scip ? (await import('./scip-import.js')).writeScipSnapshot : undefined;
   const pruned = store.commitSnapshot(generation, {
     files, mtimes, seenPaths: prune ? seenPaths : undefined, subtree,
-    scip: writeScip && scip ? (db, version) => writeScip(db, scip, version) : undefined,
+    scip,
   });
   return { indexed: files.length, skipped, pruned, totalFiles: seenPaths.size };
 }

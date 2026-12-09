@@ -216,5 +216,5 @@ export async function enrichWithLsp(store: SymbolStore, rootDir: string, command
     for (const uri of opened) lsp.notify('textDocument/didClose', { textDocument: { uri } });
     await lsp.close();
   }
-  return { queried, resolved: store.applyDefinitions(generation, positions), warning };
+  return { queried, resolved: store.commitSnapshot(generation, { definitions: positions }), warning };
 }

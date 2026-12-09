@@ -2,6 +2,7 @@ import { watch } from 'node:fs';
 import { setImmediate } from 'node:timers/promises';
 import { parentPort, workerData } from 'node:worker_threads';
 import type Parser from 'web-tree-sitter';
+import { invalidatesLanguageIndex } from '../ast/binding-resolver.js';
 import { DEFAULT_IGNORED_DIRS, indexWatchedPath, indexWorkspace } from '../ast/indexer.js';
 import { detectLanguage, type SupportedLang } from '../ast/parser.js';
 import { openDatabase } from './db.js';
@@ -32,7 +33,7 @@ function refresh(path: string, verifyCasing = true): Promise<unknown> {
 }
 
 function affectsModuleIndex(path: string): boolean {
-  return path === '.gitignore' || path === 'go.mod' || path.endsWith('/go.mod');
+  return path === '.gitignore' || invalidatesLanguageIndex(path);
 }
 
 async function reconcile(path: string, verifyCasing = true): Promise<void> {

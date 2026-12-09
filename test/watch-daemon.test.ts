@@ -12,6 +12,7 @@ import type { createGatekeeperServer } from '../src/server.js';
 import { ArtifactStore } from '../src/store/artifacts.js';
 import { getDefaultDbPath, openDatabase } from '../src/store/db.js';
 import { SymbolStore } from '../src/store/symbols.js';
+import { createWorkspaceSessions } from '../src/workspace-session.js';
 
 const cli = resolve('dist/src/cli.js');
 let root: string;
@@ -23,6 +24,32 @@ beforeEach(() => {
 });
 
 afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+it('keeps a leased database open while an accepted request drains', async () => {
+  vi.stubEnv('CONTEXTPLANE_CACHE_DIR', join(root, '.contextplane', 'cache'));
+  const sessions = createWorkspaceSessions({ rootDir: root, dbPath: ':memory:' });
+  const { workspace, attach } = sessions.openSession();
+  const closeSession = attach(async () => {});
+  const secondary = workspace.getWorkspace(join(root, 'secondary'));
+  let finish!: () => void;
+  const gate = new Promise<void>((resolve) => { finish = resolve; });
+  const request = workspace.track(async () => {
+    await gate;
+    return secondary.db.prepare('SELECT 1 AS value').get();
+  });
+  const closing = closeSession();
+  try {
+    await expect(workspace.track(async () => {})).rejects.toThrow('session is closing');
+    finish();
+    await expect(request).resolves.toEqual({ value: 1 });
+    await closing;
+    expect(() => secondary.db.prepare('SELECT 1')).toThrow();
+  } finally {
+    finish();
+    await sessions.close();
+    vi.unstubAllEnvs();
+  }
+});
 
 it('reconciles only a changed subtree and respects ignored paths', async () => {
   const db = openDatabase(':memory:');

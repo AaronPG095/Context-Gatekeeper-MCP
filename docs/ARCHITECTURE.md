@@ -1,25 +1,51 @@
-# Architecture — ContextPlane
+# Architecture — ContextPlane v2.0
+
+This describes the v2.0 feature set and the internal boundaries consolidated in v2.1.
 
 ## System Overview
 
 ```mermaid
 flowchart LR
     Agent["Coding Agent\n(Claude Code / Codex / Antigravity / Cursor)"]
-    Agent <-->|"MCP stdio (7 tools)"| Server["src/server.ts\nMcpServer"]
-
-    Server -->|"run_compact / fetch_chunk"| Runner["src/compress/\nPowerShell/POSIX + Rules"]
-    Runner -->|"Raw lines + FTS5"| DB[("OS user cache\nnode:sqlite WAL + FTS5")]
-
-    Server -->|"repo_map / symbol_outline / read_symbol /\nedit_symbol / find_references"| Indexer["src/ast/indexer.ts\nweb-tree-sitter WASM"]
-    Indexer -->|"Incremental files/symbols/refs"| DB
+    Agent <-->|"MCP stdio (7 tools)"| Server["MCP server"]
+    Agent <-->|"Local IPC via relay"| Daemon["Shared daemon"]
+    Daemon --> Server
+    Server --> Session["Workspace sessions and leases"]
+    CLI["CLI"] -->|"run / fetch"| Artifacts["Measured artifact operations"]
+    Session -->|"run_compact / fetch_chunk"| Artifacts
+    Session --> Indexer["Workspace index and language adapters"]
+    CLI -->|"index"| Indexer
+    Indexer --> Store["SymbolStore snapshot commit"]
+    CLI -->|"stats / ledger"| Query["TelemetryQuery"]
+    Artifacts --> DB[("Per-workspace SQLite cache\nWAL + FTS5")]
+    Store --> DB
+    Query --> DB
 ```
+
+### Workspace and transport lifecycle
+
+The stdio server and shared daemon use the same MCP handlers. Each protocol session leases the workspaces it accesses. The last lease release drains in-flight requests and stops the secondary workspace’s watcher before closing its database. Artifact listing and resource previews can use short-lived read-only connections to dormant workspaces. The default workspace stays open for the lifetime of the server. With watching enabled, a background worker builds the first snapshot and reconciles filesystem changes.
+
+The CLI also supports a stdio proxy for upstream MCP servers. The proxy uses its own upstream and downstream transports and stores oversized tool results as fetchable artifacts.
+
+### Navigation and enrichment
+
+The indexer prepares file hashes, symbols, and references before committing a workspace snapshot. Language index adapters supply binding extraction and resolution. Go also supplies declaration extraction and a cache key based on the nearest `go.mod` module path. Updates to a module manifest trigger re-evaluation of dependent Go files. Repo-map ranking consumes resolved import edges and symbol reference edges.
+
+`SymbolStore` owns the generation check and atomic commit. SCIP import prepares definitions, references, and relationships for the indexed checkout. The store matches those facts to AST declarations, replaces the prior SCIP overlay, and updates call edges. Passive LSP supplies definition targets for unresolved sites. The store accepts unambiguous targets from the same index generation and checks their indexed file hashes.
+
+Symbol search defaults to SQLite FTS5. With `CONTEXTPLANE_SEMANTIC=1`, path-scoped search combines BM25 and cosine rankings through Reciprocal Rank Fusion. The encoder uses indexed names, signatures, and docstrings and runs locally.
+
+### Usage reporting
+
+CLI and MCP share command execution, artifact retrieval, and measurement. Events record a session ID, UTF-16 character counts, and artifact attribution where available. `stats` aggregates events across selected caches. `ledger` selects a session and reports totals by tool and compressor rule together with retained artifacts. Both reports estimate tokens as UTF-16 characters divided by four.
 
 ---
 
 ## Zero-Native Windows Design
 
 - **SQLite FTS5 (`node:sqlite`):** Uses Node 22+'s built-in `DatabaseSync` in `WAL` mode (`synchronous = NORMAL`, `foreign_keys = ON`, `busy_timeout = 5000`). No `node-gyp` or Visual Studio C++ Build Tools required.
-- **Tree-sitter (`web-tree-sitter@0.24.7` + `tree-sitter-wasms@0.1.13`):** Loads prebuilt `.wasm` grammars (`typescript`, `tsx`, `javascript`, `c_sharp`, `python`) on demand, plus fenced-block-aware Markdown heading section indexing. Syntax `Tree` and `Parser` WASM allocations are explicitly `.delete()`d in `finally` blocks.
+- **Tree-sitter (`web-tree-sitter` and `tree-sitter-wasms`):** Loads prebuilt WASM grammars for TypeScript, TSX, JavaScript, C#, Python, Go, and Rust. Lightweight scanners handle Markdown, PowerShell, and XAML. The extractor releases each syntax tree, and the index refresh or watcher releases its parsers.
 - **PowerShell-safe Execution:** On Windows, `run_compact` executes commands via `powershell.exe -NoProfile -NonInteractive -Command` with `windowsHide: true`, line-buffered ANSI/CR stripping, and `taskkill /T /F` timeout cleanup.
 
 ---
@@ -41,7 +67,11 @@ SQLite databases are stored in the OS user cache directory (`%LOCALAPPDATA%\cont
 - `symbols_fts USING fts5(name, qualified_name, signature)` — synchronized via triggers for fast `repo_map(query)` concept jumps.
 - `symbol_refs (id, file_id, symbol_name, line_no, col_no, snippet)`
 
-Incremental indexing skips unchanged files in `O(1)` stat time via `mtime_ms`, falls back to `sha256` content hashing when mtimes change without edits, respects `.gitignore` + default ignores (`node_modules`, `dist`, `bin`, `obj`, `.contextplane`, `.context-gatekeeper`), and prunes deleted files.
+Incremental indexing reuses AST facts when the file hash, AST version, and any language cache key match. It respects `.gitignore` and default ignores and prunes deleted files inside the snapshot commit. SCIP overlays and LSP targets live alongside AST references, and the effective reference view feeds the derived call graph.
+
+### 3. Telemetry and Session Ledger
+
+`tool_events` stores tool names, targets, timing, baselines, returned characters, and optional session and artifact IDs. The `meta` table associates a cache with its workspace. The ledger joins events to retained artifacts in the selected caches.
 
 ---
 

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync } from 'node:sqlite';
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import {
@@ -12,29 +12,19 @@ import {
   type ToolAnnotations,
 } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import { WorkspaceIndex } from './ast/workspace-index.js';
-import { ArtifactStore } from './store/artifacts.js';
-import { getDefaultDbPath, openDatabase } from './store/db.js';
+import type { ArtifactStore } from './store/artifacts.js';
 import { newSessionId } from './store/ledger.js';
-import { SymbolStore } from './store/symbols.js';
-import {
-  type RecordToolEventInput,
-  TelemetryStore,
-} from './store/telemetry.js';
+import type { SymbolStore } from './store/symbols.js';
+import type { RecordToolEventInput, TelemetryStore } from './store/telemetry.js';
 import { editSymbol } from './tools/edit-symbol.js';
-import { fetchChunk, formatFetchHeader } from './tools/fetch-chunk.js';
 import { findReferences } from './tools/find-references.js';
 import { readSymbolsWithRefresh } from './tools/read-symbol.js';
 import { repoMap } from './tools/repo-map.js';
-import { formatRunHeader, runCompact } from './tools/run-compact.js';
+import { measuredFetchChunk, measuredRunCompact, recordToolEvent } from './tools/measured-artifacts.js';
 import { symbolOutline } from './tools/symbol-outline.js';
+import { createWorkspaceSessions, type WorkspaceOptions, type WorkspaceSession } from './workspace-session.js';
 
-export interface GatekeeperServerOptions {
-  rootDir?: string;
-  dbPath?: string;
-  indexTtlMs?: number;
-  watch?: boolean;
-  hybridSearch?: boolean;
+export interface GatekeeperServerOptions extends WorkspaceOptions {
   sessionId?: string;
 }
 
@@ -46,15 +36,6 @@ export interface GatekeeperServerInstance {
   telemetryStore: TelemetryStore;
   createSession: (readOnly?: boolean) => McpServer;
   close: () => Promise<void>;
-}
-
-interface WorkspaceContext {
-  rootDir: string;
-  db: DatabaseSync;
-  artifactStore: ArtifactStore;
-  symbolStore: SymbolStore;
-  telemetryStore: TelemetryStore;
-  index: WorkspaceIndex;
 }
 
 const readOnlyAnnotations = {
@@ -114,7 +95,7 @@ function readPackageVersion(): string {
       // Try the next package location if this one cannot be read or parsed.
     }
   }
-  return '2.0.0';
+  return '2.1.0';
 }
 
 /**
@@ -124,198 +105,26 @@ function readPackageVersion(): string {
 export function createGatekeeperServer(
   options: GatekeeperServerOptions = {},
 ): GatekeeperServerInstance {
-  const defaultRoot = resolve(options.rootDir ?? process.cwd());
-  const defaultDbPath = options.dbPath ?? getDefaultDbPath(defaultRoot);
-  const indexTtlMs = options.indexTtlMs ?? 5_000;
-  const hybrid = options.hybridSearch ?? ['1', 'true'].includes(process.env.CONTEXTPLANE_SEMANTIC ?? '');
-
-  const db = openDatabase(defaultDbPath);
-  const workspaces = new Map<string, WorkspaceContext>();
-  const knownWorkspaces = new Map<string, { rootDir: string; dbPath: string }>();
-  const artifactOwners = new Map<string, string>();
-  const workspaceUsers = new Map<WorkspaceContext, number>();
-  const sessions = new Map<McpServer, () => Promise<void>>();
-  let closing: Promise<void> | undefined;
-
-  const createWorkspaceContext = (
-    wsRoot: string,
-    wsDb: DatabaseSync,
-    wsDbPath: string,
-  ): WorkspaceContext => {
-    const wsArtifactStore = new ArtifactStore(wsDb);
-    const wsSymbolStore = new SymbolStore(wsDb, hybrid);
-    const wsTelemetryStore = new TelemetryStore(wsDb);
-    try {
-      wsTelemetryStore.setMeta('root_dir', wsRoot);
-    } catch {
-      // Ignore metadata write failure.
-    }
-    return {
-      rootDir: wsRoot,
-      db: wsDb,
-      artifactStore: wsArtifactStore,
-      symbolStore: wsSymbolStore,
-      telemetryStore: wsTelemetryStore,
-      index: new WorkspaceIndex(wsSymbolStore, wsRoot, indexTtlMs,
-        options.watch && wsDbPath !== ':memory:' && !wsDbPath.startsWith('file::memory:')
-          ? resolve(wsDbPath) : undefined),
-    };
-  };
-
-  const toRootKey = (p: string) =>
-    process.platform === 'win32' ? p.toLowerCase() : p;
-
-  const defaultCtx = createWorkspaceContext(defaultRoot, db, defaultDbPath);
-  workspaces.set(toRootKey(defaultRoot), defaultCtx);
-
-  const getWorkspace = (requestedRoot?: string): WorkspaceContext => {
-    const target = resolve(requestedRoot ?? defaultRoot);
-    const key = toRootKey(target);
-    const existing = workspaces.get(key);
-    if (existing) return existing;
-
-    const wsDbPath = getDefaultDbPath(target);
-    const ctx = createWorkspaceContext(target, openDatabase(wsDbPath), wsDbPath);
-    workspaces.set(key, ctx);
-    knownWorkspaces.set(key, { rootDir: target, dbPath: wsDbPath });
-    return ctx;
-  };
-
-  const readArtifactStore = <T>(key: string, dbPath: string, read: (store: ArtifactStore) => T): T | undefined => {
-    const active = workspaces.get(key);
-    if (active) return read(active.artifactStore);
-    if (!existsSync(dbPath)) return;
-    // Keep persisted artifacts discoverable without retaining a connection or starting a watcher.
-    const db = new DatabaseSync(dbPath, { readOnly: true });
-    try {
-      return read(new ArtifactStore(db));
-    } finally {
-      db.close();
-    }
-  };
-
-  const listArtifactIds = (): Set<string> => {
-    const ids = new Set(defaultCtx.artifactStore.listArtifactIds());
-    for (const [key, { dbPath }] of knownWorkspaces) {
-      const workspaceIds = readArtifactStore(key, dbPath, (store) => store.listArtifactIds());
-      for (const id of workspaceIds ?? []) ids.add(id);
-    }
-    return ids;
-  };
-
-  const resolveArtifactWorkspace = (artifactId: string): WorkspaceContext => {
-    const root = artifactOwners.get(artifactId);
-    if (root) return getWorkspace(root);
-    if (defaultCtx.artifactStore.getArtifactSize(artifactId)) return defaultCtx;
-    for (const [key, { rootDir, dbPath }] of knownWorkspaces) {
-      if (readArtifactStore(key, dbPath, (store) => store.getArtifactSize(artifactId))) {
-        artifactOwners.set(artifactId, rootDir);
-        return getWorkspace(rootDir);
-      }
-    }
-    return defaultCtx;
-  };
+  const { defaultWorkspace, openSession, close } = createWorkspaceSessions(options);
 
   const createSession = (readOnly = false, primary = false): McpServer => {
-    if (closing) throw new Error('ContextPlane server is closing.');
-    const used = new Set<WorkspaceContext>();
-    const pending = new Set<Promise<unknown>>();
-    let releasing: Promise<void> | undefined;
-
-    const ensureOpen = () => {
-      if (closing || releasing) throw new Error('ContextPlane session is closing.');
-    };
-    const claim = (getContext: () => WorkspaceContext): WorkspaceContext => {
-      ensureOpen();
-      const ctx = getContext();
-      if (ctx !== defaultCtx && !used.has(ctx)) {
-        used.add(ctx);
-        workspaceUsers.set(ctx, (workspaceUsers.get(ctx) ?? 0) + 1);
-      }
-      return ctx;
-    };
-    const track = async <T>(run: () => Promise<T>): Promise<T> => {
-      ensureOpen();
-      const request = run();
-      pending.add(request);
-      try {
-        return await request;
-      } finally {
-        pending.delete(request);
-      }
-    };
-    const session = registerSession({
-      artifactOwners, track,
-      listArtifactIds: () => {
-        ensureOpen();
-        return listArtifactIds();
-      },
-      getWorkspace: (root) => claim(() => getWorkspace(root)),
-      resolveArtifactWorkspace: (id) => claim(() => resolveArtifactWorkspace(id)),
-    }, readOnly, primary ? options.sessionId?.trim() || newSessionId() : randomUUID());
-    const release = () => releasing ??= (async () => {
-      try {
-        await Promise.allSettled(pending);
-        const results = await Promise.allSettled([...used].map(async (ctx) => {
-          const users = workspaceUsers.get(ctx)! - 1;
-          if (users > 0) {
-            workspaceUsers.set(ctx, users);
-            return;
-          }
-          workspaceUsers.delete(ctx);
-          workspaces.delete(toRootKey(ctx.rootDir));
-          try {
-            await ctx.index.close();
-          } finally {
-            ctx.db.close();
-          }
-        }));
-        for (const result of results) {
-          if (result.status === 'rejected') throw result.reason;
-        }
-      } finally {
-        used.clear();
-        sessions.delete(session);
-      }
-    })();
-    const closeTransport = session.close.bind(session);
-    let sessionClosing: Promise<void> | undefined;
-    const closeSession = () => sessionClosing ??= (async () => {
-      try {
-        await closeTransport();
-      } finally {
-        await release();
-      }
-    })();
-    sessions.set(session, closeSession);
+    const { workspace, attach, release } = openSession();
+    const id = primary ? options.sessionId?.trim() || newSessionId() : randomUUID();
+    const session = registerSession(workspace, readOnly, id);
+    const closeSession = attach(session.close.bind(session));
     session.close = primary ? close : closeSession;
     session.server.onclose = () => {
-      // The daemon owns the default workspace across its secondary client sessions.
       void (primary ? close() : release()).catch((error) => session.server.onerror?.(error));
     };
     return session;
   };
 
-  const close = () => closing ??= Promise.resolve().then(async () => {
-    const results = await Promise.allSettled([...sessions.values()].map((closeSession) => closeSession()));
-    try {
-      await defaultCtx.index.close();
-    } finally {
-      workspaces.clear();
-      knownWorkspaces.clear();
-      artifactOwners.clear();
-      db.close();
-    }
-    for (const result of results) {
-      if (result.status === 'rejected') throw result.reason;
-    }
-  });
   return {
     server: createSession(false, true),
-    db,
-    artifactStore: defaultCtx.artifactStore,
-    symbolStore: defaultCtx.symbolStore,
-    telemetryStore: defaultCtx.telemetryStore,
+    db: defaultWorkspace.db,
+    artifactStore: defaultWorkspace.artifactStore,
+    symbolStore: defaultWorkspace.symbolStore,
+    telemetryStore: defaultWorkspace.telemetryStore,
     createSession: (readOnly) => createSession(readOnly),
     close,
   };
@@ -325,25 +134,14 @@ export function createGatekeeperServer(
 const toolInteger = (minimum: number) => z.number().int().min(minimum).meta({ maximum: undefined });
 
 function registerSession({
-  listArtifactIds, artifactOwners, getWorkspace, resolveArtifactWorkspace, track,
-}: {
-  listArtifactIds: () => Set<string>;
-  artifactOwners: Map<string, string>;
-  getWorkspace: (root?: string) => WorkspaceContext;
-  resolveArtifactWorkspace: (artifactId: string) => WorkspaceContext;
-  track: <T>(run: () => Promise<T>) => Promise<T>;
-}, readOnly: boolean, sessionId: string): McpServer {
+  listArtifactIds, readArtifact, rememberArtifact, getWorkspace, getArtifactWorkspace, track,
+}: WorkspaceSession, readOnly: boolean, sessionId: string): McpServer {
   const server = new McpServer({
     name: 'contextplane',
     version: readPackageVersion(),
   });
-  const safeRecord = (telemetry: TelemetryStore, input: RecordToolEventInput): void => {
-    try {
-      telemetry.recordEvent({ ...input, sessionId });
-    } catch {
-      // Telemetry must never break tool execution.
-    }
-  };
+  const safeRecord = (telemetry: TelemetryStore, input: RecordToolEventInput): void =>
+    recordToolEvent(telemetry, sessionId, input);
 
   server.registerResource(
     'artifact',
@@ -357,14 +155,11 @@ function registerSession({
       if (typeof id !== 'string' || uri.href !== `artifact://${id}`) {
         throw new McpError(ErrorCode.InvalidParams, `Invalid artifact URI: ${uri}`);
       }
-      const { artifactStore } = resolveArtifactWorkspace(id);
-      return artifactStore.readSnapshot(() => {
-        const text = artifactStore.readTextPreview(id);
-        if (text === undefined) {
-          throw new McpError(ErrorCode.InvalidParams, `Artifact ${id} not found.`);
-        }
-        return { contents: [{ uri: uri.href, mimeType: artifactMimeType, text }] };
-      });
+      const text = readArtifact(id, (store) => store.readSnapshot(() => store.readTextPreview(id)));
+      if (text === undefined) {
+        throw new McpError(ErrorCode.InvalidParams, `Artifact ${id} not found.`);
+      }
+      return { contents: [{ uri: uri.href, mimeType: artifactMimeType, text }] };
     },
   );
 
@@ -387,27 +182,17 @@ function registerSession({
       },
     },
     ({ command, cwd, timeout_ms, delta, query }, extra) => track(async () => {
-      const started = Date.now();
       const ws = getWorkspace(cwd);
       await reportProgress(extra, 1, 'Running command');
-      const res = await runCompact(ws.artifactStore, {
+      const { result, text } = await measuredRunCompact({ ...ws, sessionId }, {
         command,
         cwd: ws.rootDir,
         timeoutMs: timeout_ms,
         delta,
         query,
-      });
-      artifactOwners.set(res.artifact_id, ws.rootDir);
+      }, 'mcp');
+      rememberArtifact(result.artifact_id, ws.rootDir);
       await notify(extra.signal, () => server.server.sendResourceListChanged());
-      const text = formatRunHeader(res) + res.summary;
-      safeRecord(ws.telemetryStore, {
-        tool: 'run_compact',
-        target: res.rule,
-        artifactId: res.artifact_id,
-        baselineChars: ws.artifactStore.getArtifact(res.artifact_id)?.raw_chars ?? 0,
-        returnedChars: text.length,
-        durationMs: Date.now() - started,
-      });
       await reportProgress(extra, 2, 'Output stored');
       return {
         content: [{ type: 'text', text }],
@@ -431,25 +216,15 @@ function registerSession({
       },
     },
     ({ artifact_id, query, line_range, context_lines, max_lines, cursor }) => {
-      const started = Date.now();
-      const ws = resolveArtifactWorkspace(artifact_id);
-      const res = fetchChunk(ws.artifactStore, {
+      const ws = getArtifactWorkspace(artifact_id);
+      const text = measuredFetchChunk({ ...ws, sessionId }, {
         artifact_id,
         query,
         line_range,
         context_lines,
         max_lines,
         cursor,
-      });
-      const text = formatFetchHeader(res) + res.content;
-      safeRecord(ws.telemetryStore, {
-        tool: 'fetch_chunk',
-        target: res.mode,
-        artifactId: artifact_id,
-        baselineChars: 0,
-        returnedChars: text.length,
-        durationMs: Date.now() - started,
-      });
+      }, 'mcp');
       return {
         content: [{ type: 'text', text }],
       };

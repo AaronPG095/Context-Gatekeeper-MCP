@@ -5,6 +5,7 @@ import {
 import { isTypeScript, type TypeScriptExports, type TypeScriptTarget } from '../ast/typescript-bindings.js';
 import { buildSafeFtsQuery } from './artifacts.js';
 import { withTransaction } from './db.js';
+import { writeScipSnapshot, type ScipSnapshot } from './scip-snapshot.js';
 import { hybridSearch } from './semantic.js';
 
 const STATIC_BINDING_INDEX_VERSION = 4;
@@ -91,8 +92,10 @@ interface IndexChanges {
   mtimes?: Array<{ relPath: string; mtimeMs: number }>;
   seenPaths?: Set<string>;
   subtree?: string;
-  scip?: (db: DatabaseSync, astVersion: number) => void;
+  scip?: ScipSnapshot;
 }
+
+type SnapshotChanges = IndexChanges | { definitions: ReadonlyMap<number, DefinitionTarget> };
 
 export interface DefinitionSite {
   id: number;
@@ -168,17 +171,26 @@ export class SymbolStore {
     return Number(row?.value ?? 0);
   }
 
-  commitSnapshot(expectedGeneration: number, changes: IndexChanges): number {
+  /** Returns the number of pruned files for an index refresh or resolved sites for LSP facts. */
+  commitSnapshot(expectedGeneration: number, changes: SnapshotChanges): number {
     return this.writeSnapshot(changes, expectedGeneration);
   }
 
-  private writeSnapshot({ files = [], mtimes = [], seenPaths, subtree, scip }: IndexChanges, expected?: number): number {
+  private writeSnapshot(changes: SnapshotChanges, expected?: number): number {
     return withTransaction(this.db, 'write', () => {
       const generation = this.getGeneration();
       if (expected !== undefined && generation !== expected) {
+        if ('definitions' in changes) return 0;
         throw new Error('AST snapshot changed during refresh. Retry the request.');
       }
 
+      if ('definitions' in changes) {
+        const resolved = this.writeDefinitions(changes.definitions);
+        if (resolved) this.finishSnapshot(generation);
+        return resolved;
+      }
+
+      const { files = [], mtimes = [], seenPaths, subtree, scip } = changes;
       for (const file of files) this.writeFileIndex(file);
       for (const { relPath, mtimeMs } of mtimes) {
         this.db.prepare('UPDATE files SET mtime_ms = ?, indexed_at = ? WHERE rel_path = ?')
@@ -197,10 +209,9 @@ export class SymbolStore {
           DELETE FROM lsp_targets;
         `);
         this.resolveBindings();
-        scip?.(this.db, AST_INDEX_VERSION);
-        this.syncCalls();
-      }
-      if (files.length || mtimes.length || deleted.length || scip) {
+        if (scip) writeScipSnapshot(this.db, scip, AST_INDEX_VERSION);
+        this.finishSnapshot(generation);
+      } else if (mtimes.length) {
         this.db.prepare("UPDATE meta SET value = ? WHERE key = 'ast_generation'")
           .run(String(generation + 1));
       }
@@ -224,29 +235,31 @@ export class SymbolStore {
     `).all(limit) as unknown as DefinitionSite[];
   }
 
-  applyDefinitions(expectedGeneration: number, definitions: Map<number, DefinitionTarget>): number {
-    return withTransaction(this.db, 'write', () => {
-      if (this.getGeneration() !== expectedGeneration) return 0;
-      const lookup = this.db.prepare(`
-        SELECT s.id FROM files f JOIN symbols s ON s.file_id = f.id
-        WHERE f.rel_path = ? AND f.sha256 = ? AND s.ts_name_offset = ? LIMIT 2
-      `);
-      const update = this.db.prepare(`UPDATE symbol_refs SET target_symbol_id = ?
-        WHERE id = ? AND target_symbol_id IS NULL`);
-      const track = this.db.prepare('INSERT INTO lsp_targets (ref_id) VALUES (?)');
-      let resolved = 0;
-      for (const [refId, { path, hash, offset }] of definitions) {
-        const [target, other] = lookup.all(path, hash, offset);
-        if (!target || other || !update.run(target.id, refId).changes) continue;
-        track.run(refId);
-        resolved++;
-      }
-      if (resolved) {
-        this.syncCalls();
-        this.db.prepare("UPDATE meta SET value = ? WHERE key = 'ast_generation'").run(String(expectedGeneration + 1));
-      }
-      return resolved;
-    });
+  applyDefinitions(expectedGeneration: number, definitions: ReadonlyMap<number, DefinitionTarget>): number {
+    return this.commitSnapshot(expectedGeneration, { definitions });
+  }
+
+  private finishSnapshot(generation: number): void {
+    this.syncCalls();
+    this.db.prepare("UPDATE meta SET value = ? WHERE key = 'ast_generation'").run(String(generation + 1));
+  }
+
+  private writeDefinitions(definitions: ReadonlyMap<number, DefinitionTarget>): number {
+    const lookup = this.db.prepare(`
+      SELECT s.id FROM files f JOIN symbols s ON s.file_id = f.id
+      WHERE f.rel_path = ? AND f.sha256 = ? AND s.ts_name_offset = ? LIMIT 2
+    `);
+    const update = this.db.prepare(`UPDATE symbol_refs SET target_symbol_id = ?
+      WHERE id = ? AND target_symbol_id IS NULL`);
+    const track = this.db.prepare('INSERT INTO lsp_targets (ref_id) VALUES (?)');
+    let resolved = 0;
+    for (const [refId, { path, hash, offset }] of definitions) {
+      const [target, other] = lookup.all(path, hash, offset);
+      if (!target || other || !update.run(target.id, refId).changes) continue;
+      track.run(refId);
+      resolved++;
+    }
+    return resolved;
   }
 
   getFileMeta(relPath: string): FileRecord | undefined {
