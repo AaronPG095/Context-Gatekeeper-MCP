@@ -1,6 +1,6 @@
 ---
 title: Plan - Refactor: Era 3 Phase 0 Deepening & Release Hygiene (v2.1)
-status: in-progress
+status: shipped
 agent: Codex
 targetVersion: "2.1"
 ticket: local://CGK:CGK-Plan-Era3-Phase0-Deepening-Hygiene-2026-12
@@ -14,6 +14,7 @@ reviewSession: codex-v2.1-reviewer
 reviewProvenance: session-id
 baseBranch: main
 reviewFingerprint: 7aa5d3750ab3b2dd083a58058d42bd935a9bdf4312fdaa4da7a5d80a986ea833
+pr: https://github.com/AaronPG095/ContextPlane/pull/55
 ---
 
 ## Summary
