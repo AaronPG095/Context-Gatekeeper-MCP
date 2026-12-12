@@ -3,8 +3,8 @@
 A local-first **MCP server + CLI proxy** for coding agents (**Claude Code**, **OpenAI Codex**, **Google Antigravity / Gemini**, and **Cursor**) that cuts token burn by **89–97%** on verbose tool outputs and multi-file code exploration—without sacrificing accuracy.
 
 - **Zero native build dependencies on Windows:** Use the latest Node.js 22 release with built-in SQLite FTS5 support. Source indexing uses `web-tree-sitter` (WASM).
-- **v1.0.0:** Selective opt-in `PreToolUse` hook (`hook pre-tool-use`), CI benchmark regression gate, and npm package release prep.
-- The seven-tool `tools/list` payload stays under **900 `o200k_base` tokens**.
+- **v2.5.0:** Transactional multi-symbol edits with hash validation, optional command verification, and rollback attempts on failure.
+- The eight-tool `tools/list` payload stays under **900 `o200k_base` tokens**.
 
 ---
 
@@ -18,6 +18,7 @@ A local-first **MCP server + CLI proxy** for coding agents (**Claude Code**, **O
 | `symbol_outline` | Symbols, signatures, and line ranges in source order. Defaults to 80 symbols and supports case-insensitive substring filtering. | `file`, `root?`, `limit?`, `query?` |
 | `read_symbol` | Source lines and SHA-256 hashes for one or more symbols, optionally with 1-hop callee signatures | `file`, `symbol?`, `symbols?`, `include_deps?`, `cursor?`, `root?` |
 | `edit_symbol` | Atomically replace one AST declaration and refresh its file in the index | `file`, `symbol`, `expected_hash`, `replacement`, `root?` |
+| `edit_symbols` | Validate and apply multiple hash-verified declaration edits with per-file atomic replacement; optionally verify and attempt rollback on failure | `edits`, `verify_command?`, `root?` |
 | `find_references` | Indexed call sites and type references | `symbol`, `file?`, `limit?`, `root?` |
 
 Pass the repository-relative declaration `file` for static matches in TypeScript/TSX, Python, Go, Rust, and C#. Scoped resolution follows static imports and aliases and skips ambiguous targets. Omitting `file` or selecting a language without scoped resolution uses name-only matching. TypeScript and TSX also follow relative re-exports and use the same resolved declarations for `read_symbol(include_deps: true)`.
@@ -25,6 +26,16 @@ Pass the repository-relative declaration `file` for static matches in TypeScript
 `repo_map` and `read_symbol` return up to 12,000 characters, including omission and continuation notices. For a continued symbol read, repeat the same arguments with the returned `cursor`. If the source changes, start again with a fresh read. A source line larger than one page continues as exact text on the next page.
 
 For `edit_symbol`, copy `hash` from the target symbol's `read_symbol` header into `expected_hash` and pass the new declaration text in `replacement`. The span follows the indexed AST node, so surrounding text such as indentation before a method or an `export` outside a declaration stays in place. Edits require a Tree-sitter AST span. Markdown, PowerShell, and XAML symbols have line-based outlines.
+
+For `edit_symbols`, pass `edits` as an array of `{ file, symbol, expected_hash, replacement }` objects. Each hash must match the current declaration returned by `read_symbol`. Each touched file is replaced atomically, and the index is refreshed for those files. If applying the batch or `verify_command` fails, ContextPlane attempts to roll back its file changes while preserving intervening concurrent edits. If rollback is incomplete, the error lists affected paths. This does not undo other side effects from the verifier command. Writable sessions expose the tool; read-only sessions omit it.
+
+The CLI accepts the same edit objects in a JSON file (`expected_hash` uses snake case):
+
+```powershell
+contextplane --root <workspace> edit-symbols edits.json --verify "npm test"
+```
+
+The verification command runs from the workspace root with a 120-second default timeout. A nonzero exit or timeout triggers a rollback attempt for files changed by ContextPlane; other command side effects are outside that rollback.
 
 Pass repo-relative paths in `focus_files` to rank a map around the files relevant to your task. When omitted, ranking starts from indexed Git working-tree changes. If none are indexed, it looks at the last 20 commits. If no seeds match indexed files, every indexed file is an equal starting point.
 

@@ -1,13 +1,13 @@
-# Architecture — ContextPlane v2.0
+# Architecture — ContextPlane v2.5
 
-This describes the v2.0 feature set and the internal boundaries consolidated in v2.1.
+This describes the current feature set through v2.5 and the internal boundaries consolidated since v2.1.
 
 ## System Overview
 
 ```mermaid
 flowchart LR
     Agent["Coding Agent\n(Claude Code / Codex / Antigravity / Cursor)"]
-    Agent <-->|"MCP stdio (7 tools)"| Server["MCP server"]
+    Agent <-->|"MCP stdio (8 tools)"| Server["MCP server"]
     Agent <-->|"Local IPC via relay"| Daemon["Shared daemon"]
     Daemon --> Server
     Server --> Session["Workspace sessions and leases"]
@@ -35,6 +35,10 @@ The indexer prepares file hashes, symbols, and references before committing a wo
 `SymbolStore` owns the generation check and atomic commit. SCIP import prepares definitions, references, and relationships for the indexed checkout. The store matches those facts to AST declarations, replaces the prior SCIP overlay, and updates call edges. Passive LSP supplies definition targets for unresolved sites. The store accepts unambiguous targets from the same index generation and checks their indexed file hashes.
 
 Symbol search defaults to SQLite FTS5. With `CONTEXTPLANE_SEMANTIC=1`, path-scoped search combines BM25 and cosine rankings through Reciprocal Rank Fusion. The encoder uses indexed names, signatures, and docstrings and runs locally.
+
+### Transactional symbol edits
+
+Writable MCP sessions expose `edit_symbol` for one declaration and `edit_symbols` for a batch; read-only sessions omit both mutation tools. Each edit supplies a workspace-relative `file`, `symbol`, `expected_hash`, and replacement declaration. The server validates every hash against the indexed declaration before writing and rejects duplicate or overlapping spans. Each touched file is replaced atomically and then refreshed in the index; the whole multi-file batch is not a single atomic filesystem operation. If applying the batch or the optional `verify_command` fails, ContextPlane attempts to roll back its file changes while preserving intervening concurrent edits, then refreshes the touched files in the index. If rollback is incomplete, the error names the affected paths. Rollback does not undo other side effects from the verifier command, which runs from the workspace root. The CLI provides the same batch operation as `contextplane [--root <dir>] [--db <path>] edit-symbols <edits.json> [--verify <command>]`.
 
 ### Usage reporting
 
@@ -78,7 +82,7 @@ Incremental indexing reuses AST facts when the file hash, AST version, and any l
 ## Measured Benchmarks (`gpt-tokenizer` `o200k_base`)
 
 ### Tool-Schema Overhead
-- The serialized `tools/list` response stays below **900 `o200k_base` tokens** across all seven tools.
+- The serialized `tools/list` response stays below **900 `o200k_base` tokens** across all eight tools.
 
 ### Output Compression (`npm run bench`)
 | Scenario | Raw Tokens | Compressed Tokens | Reduction | Diagnostics |

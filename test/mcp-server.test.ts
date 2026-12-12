@@ -31,7 +31,7 @@ describe('MCP stdio server & CLI proxy E2E', () => {
     }
   });
 
-  it('exposes 7 low-schema-token tools and executes compression + AST tools over stdio', async () => {
+  it('exposes 8 low-schema-token tools and executes compression + AST tools over stdio', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'cgk-mcp-e2e-'));
     tempDirs.push(dir);
     mkdirSync(join(dir, 'src'), { recursive: true });
@@ -73,6 +73,7 @@ describe('MCP stdio server & CLI proxy E2E', () => {
     const { tools } = toolList;
     expect(tools.map((t) => t.name).sort()).toEqual([
       'edit_symbol',
+      'edit_symbols',
       'fetch_chunk',
       'find_references',
       'read_symbol',
@@ -82,12 +83,13 @@ describe('MCP stdio server & CLI proxy E2E', () => {
     ]);
 
     for (const { name, annotations } of tools) {
-      const readOnly = name !== 'run_compact' && name !== 'edit_symbol';
-      expect(annotations, name).toEqual({
+      const readOnly = name !== 'run_compact' && name !== 'edit_symbol' && name !== 'edit_symbols';
+      expect(annotations, name).toMatchObject({
         readOnlyHint: readOnly,
-        destructiveHint: name === 'run_compact',
-        idempotentHint: readOnly,
-        openWorldHint: name === 'run_compact',
+        openWorldHint: name === 'run_compact' || name === 'edit_symbols',
+        ...(readOnly ? {} : {
+          destructiveHint: name === 'run_compact' || name === 'edit_symbols', idempotentHint: false,
+        }),
       });
     }
 

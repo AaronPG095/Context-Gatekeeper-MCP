@@ -50,6 +50,7 @@ Usage:
   contextplane fetch <artifact_id> [--query <q>] [--range <a..b>] [--context <n>] [--max-lines <n>] [--cursor <cursor>]
   contextplane [--root <dir>] [--db <path>] impact <file> <symbol>
   contextplane [--root <dir>] [--db <path>] index [--scip <path>] [--lsp -- <command> [args...]]
+  contextplane [--root <dir>] [--db <path>] edit-symbols <edits.json> [--verify <command>]
   contextplane stats [--all] [--days <n>] [--rule <name>] [--limit <n>] [--json] [--suggestions] [--prune]
   contextplane [--root <dir>] [--db <path>] ledger [--session <id>] [--all] [--json]
   contextplane [--root <dir>] rule test <rule-or-file> [--input <sample-file>] [--command <command>]
@@ -140,6 +141,46 @@ async function runImpactCli(args: string[], rootDir: string, dbPath?: string): P
     const impact = store.getImpact(file, symbol, rootDir);
     if (!impact) throw new Error(`Symbol "${symbol}" was not found or is ambiguous in "${file}".`);
     console.log(JSON.stringify(impact, null, 2));
+  } finally {
+    db.close();
+  }
+}
+
+async function runEditSymbolsCli(args: string[], rootDir: string, dbPath?: string): Promise<void> {
+  const usage = 'Usage: contextplane [--root <dir>] [--db <path>] edit-symbols <edits.json> [--verify <command>]';
+  const inputPath = args[0];
+  if (!inputPath || inputPath.startsWith('--')) throw new Error(usage);
+  let verifyCommand: string | undefined;
+  for (let i = 1; i < args.length; i += 1) {
+    if (args[i] === '--verify' && verifyCommand === undefined && args[i + 1]?.trim()) {
+      verifyCommand = args[++i];
+    } else {
+      throw new Error(usage);
+    }
+  }
+  const parsed = JSON.parse((await import('node:fs')).readFileSync(resolve(rootDir, inputPath), 'utf8')) as unknown;
+  if (!Array.isArray(parsed) || parsed.length === 0 || parsed.some((item) =>
+    typeof item !== 'object' || item === null ||
+    typeof (item as Record<string, unknown>).file !== 'string' ||
+    typeof (item as Record<string, unknown>).symbol !== 'string' ||
+    typeof (item as Record<string, unknown>).expected_hash !== 'string' ||
+    typeof (item as Record<string, unknown>).replacement !== 'string'
+  )) throw new Error('edits.json must be a non-empty array of { file, symbol, expected_hash, replacement }.');
+
+  const [{ indexWorkspace }, { getDefaultDbPath, openDatabase }, { SymbolStore }, { editSymbols }, { runVerifier }] =
+    await Promise.all([
+      import('./ast/indexer.js'), import('./store/db.js'), import('./store/symbols.js'),
+      import('./tools/edit-symbol.js'), import('./tools/verify-command.js'),
+    ]);
+  const db = openDatabase(dbPath ?? getDefaultDbPath(rootDir));
+  try {
+    const store = new SymbolStore(db);
+    await indexWorkspace(store, rootDir);
+    await editSymbols(store, parsed.map((item) => {
+      const { file, symbol, expected_hash, replacement } = item as Record<string, string>;
+      return { rootDir, file, symbol, expectedHash: expected_hash, replacement };
+    }), verifyCommand === undefined ? undefined : () => runVerifier(verifyCommand, rootDir));
+    console.log(`Edited ${parsed.length} symbol${parsed.length === 1 ? '' : 's'}${verifyCommand ? ' and verified' : ''}.`);
   } finally {
     db.close();
   }
@@ -381,6 +422,11 @@ async function main(): Promise<void> {
 
   if (sub === 'impact') {
     await runImpactCli(rest.slice(1), rootDir, dbPath);
+    return;
+  }
+
+  if (sub === 'edit-symbols') {
+    await runEditSymbolsCli(rest.slice(1), rootDir, dbPath);
     return;
   }
 

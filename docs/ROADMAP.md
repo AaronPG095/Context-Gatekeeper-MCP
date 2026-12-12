@@ -31,7 +31,7 @@ Prioritized token-efficiency improvements beyond **v0.1.1**.
   - [x] PR 3 recorded net context cost and counted the raw-output baseline once across recovery calls.
   - [x] PR 4 added the installed-tarball and MCP stdio release gates.
 - [x] **Rename to ContextPlane (`contextplane`):** Renamed package, CLI (`contextplane` / `ctxplane`), MCP server, hooks, and docs with backward-compatible `CGK_*` env fallbacks.
-- [ ] **Public `v1.0.0` npm release:** Publish `contextplane` for zero-clone `npx -y contextplane` usage (`v1.0.0` release prep & `.github/workflows/publish.yml` merged; awaiting `npm login` / `NPM_TOKEN` publish).
+- [x] **Public `v1.0.0` npm release:** Published `contextplane` for zero-clone `npx -y contextplane` usage.
 
 ### Phase 2 — Follow-up Improvements
 
@@ -72,7 +72,7 @@ See architecture blueprint: [Next-Era Architecture](architecture/CGK-Blueprint-N
 - [x] **Phase 1 (`v2.2`) — Streamable HTTP MCP Transport & Remote Daemon:** Add `contextplane serve --http --port <p> [--token <t>]` single-endpoint `/mcp` Streamable HTTP transport with on-demand SSE streaming and Bearer auth over `WorkspaceSession`.
 - [x] **Phase 2 (`v2.3`) — Cross-Repo Workspace Federation & Polyrepo Blast Radius:** Support `.contextplane/workspace.json` to federate sibling repo DBs, resolve cross-repo package/contract edges, and extend `impact` across federated repos.
 - [x] **Phase 3 (`v2.4`) — Temporal Git & Architectural Memory Layer:** Incrementally index git churn, co-change coupling, and links to `CONTEXT.md` / `docs/adr/` / `docs/lessons.md`, surfacing compact risk/ADR tags in `repo_map` and `read_symbol`.
-- [ ] **Phase 4 (`v2.5`) — Transactional Multi-Symbol Refactoring & Edit-Verify Loop:** Add hash-verified batch `edit_symbols` with optional `--verify "<cmd>"` and automatic rollback on failure.
+- [x] **Phase 4 (`v2.5`) — Transactional Multi-Symbol Refactoring & Edit-Verify Loop:** Implemented the hash-verified `edit_symbols` MCP tool and `edit-symbols` CLI, with optional verification and rollback on failure.
 - [ ] **Phase 5 (`v3.0`) — Live Context Budget Controller & TokenHUD Bridge:** Upgrade `contextplane ledger` into a live context budget controller with prompt-cache stability checks and JSON/SSE feed for `TokenHUD`.
 
 ---
