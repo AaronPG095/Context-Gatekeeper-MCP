@@ -8,9 +8,10 @@ import { withTransaction } from './db.js';
 import { writeScipSnapshot, type ScipSnapshot } from './scip-snapshot.js';
 import { hybridSearch } from './semantic.js';
 import { federatedImpact } from './federation.js';
+import { historyDelta, memoryTags, temporalRisk, writeHistory, writeMemory } from './temporal.js';
 
 const STATIC_BINDING_INDEX_VERSION = 4;
-export const AST_INDEX_VERSION = 7;
+export const AST_INDEX_VERSION = 8;
 
 export interface FileRecord {
   id: number;
@@ -77,6 +78,7 @@ export interface SymbolRefRecord {
 }
 
 export interface UpsertFileIndexInput {
+  markdown?: string;
   relPath: string;
   lang: string;
   sha256: string;
@@ -89,6 +91,7 @@ export interface UpsertFileIndexInput {
 }
 
 interface IndexChanges {
+  history?: ReturnType<typeof historyDelta>;
   files?: UpsertFileIndexInput[];
   mtimes?: Array<{ relPath: string; mtimeMs: number }>;
   seenPaths?: Set<string>;
@@ -163,6 +166,10 @@ export function normalizeRelPath(p: string): string {
 export class SymbolStore {
   constructor(private readonly db: DatabaseSync, private readonly hybrid = false) {}
 
+  historyDelta(root: string) { return historyDelta(this.db, root); }
+  temporalRisk(path: string) { return temporalRisk(this.db, path); }
+  memoryTags(path: string, symbol?: string) { return memoryTags(this.db, path, symbol); }
+
   readSnapshot<T>(read: () => T): T {
     return withTransaction(this.db, 'read', read);
   }
@@ -192,6 +199,7 @@ export class SymbolStore {
       }
 
       const { files = [], mtimes = [], seenPaths, subtree, scip } = changes;
+      if (changes.history) writeHistory(this.db, changes.history);
       for (const file of files) this.writeFileIndex(file);
       for (const { relPath, mtimeMs } of mtimes) {
         this.db.prepare('UPDATE files SET mtime_ms = ?, indexed_at = ? WHERE rel_path = ?')
@@ -212,7 +220,7 @@ export class SymbolStore {
         this.resolveBindings();
         if (scip) writeScipSnapshot(this.db, scip, AST_INDEX_VERSION);
         this.finishSnapshot(generation);
-      } else if (mtimes.length) {
+      } else if (mtimes.length || changes.history) {
         this.db.prepare("UPDATE meta SET value = ? WHERE key = 'ast_generation'")
           .run(String(generation + 1));
       }
@@ -331,6 +339,7 @@ export class SymbolStore {
       JSON.stringify(input.bindings ?? input.tsExports) ?? null,
     ) as { id: number };
     const fileId = fileRow.id;
+    if (input.lang === 'markdown') writeMemory(this.db, fileId, relPath, input.markdown ?? '');
 
     this.db.prepare('DELETE FROM scip_files WHERE file_id = ?').run(fileId);
     this.db.prepare('DELETE FROM scip_symbols WHERE file_id = ?').run(fileId);

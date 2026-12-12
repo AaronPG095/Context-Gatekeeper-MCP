@@ -171,7 +171,7 @@ function readIndexedSymbols(store: SymbolStore, input: ReadSymbolsInput): ReadSy
   const itemRanges = items.map((item) => {
     if (body) body += separator;
     const sectionStart = body.length;
-    body += `## ${item.symbol} (L${item.start_line}-L${item.end_line}) hash=${item.hash}\n`;
+    body += `## ${item.symbol} (L${item.start_line}-L${item.end_line}) hash=${item.hash}${store.memoryTags(file, item.symbol)}\n`;
     const start = body.length;
     body += item.content;
     return { item, sectionStart, start, end: body.length };
