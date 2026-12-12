@@ -1,7 +1,7 @@
 ---
 title: Plan - Feature: Era3 Phase5 Live Context Budget TokenHUD Bridge
 ticket: local://CGK:CGK-Plan-Era3-Phase5-Live-Context-Budget-TokenHUD-Bridge-2026-12
-status: in-progress
+status: shipped
 branch: codex/era3-phase5-live-context-budget-tokenhud-bridge
 priority: 
 state: 
@@ -21,6 +21,7 @@ reviewProvenance: session-id
 reviewModel: gpt-6.3-astra
 baseBranch: main
 reviewFingerprint: 01479017fc18072f137c248220be502dd7929426cac2b09dc57e14e0ddc51d07
+pr: https://github.com/AaronPG095/ContextPlane/pull/60
 ---
 # Era3 Phase5 Live Context Budget TokenHUD Bridge
 
