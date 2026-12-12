@@ -69,7 +69,7 @@ See architecture blueprint: [Next-Era Architecture](architecture/CGK-Blueprint-N
 ## Era 3 — Federated, Network-Capable & Temporally-Aware Context Plane (`v2.1` → `v3.0`)
 
 - [x] **Phase 0 (`v2.1`) — Post-`v2.0` Architectural Deepening & Release Hygiene:** Consolidate `LanguageIndexAdapter` (Go first), `Snapshot Commit` seam, `WorkspaceSession` seam, unified `TelemetryQuery`, and shared measured `run`/`fetch`; update `docs/ARCHITECTURE.md` to `v2.0`, fix `package.json` `bin` paths, and configure Windows-safe Vitest concurrency.
-- [ ] **Phase 1 (`v2.2`) — Streamable HTTP MCP Transport & Remote Daemon:** Add `contextplane serve --http --port <p> [--token <t>]` single-endpoint `/mcp` Streamable HTTP transport with on-demand SSE streaming and Bearer auth over `WorkspaceSession`.
+- [x] **Phase 1 (`v2.2`) — Streamable HTTP MCP Transport & Remote Daemon:** Add `contextplane serve --http --port <p> [--token <t>]` single-endpoint `/mcp` Streamable HTTP transport with on-demand SSE streaming and Bearer auth over `WorkspaceSession`.
 - [ ] **Phase 2 (`v2.3`) — Cross-Repo Workspace Federation & Polyrepo Blast Radius:** Support `.contextplane/workspace.json` to federate sibling repo DBs, resolve cross-repo package/contract edges, and extend `impact` across federated repos.
 - [ ] **Phase 3 (`v2.4`) — Temporal Git & Architectural Memory Layer:** Incrementally index git churn, co-change coupling, and links to `CONTEXT.md` / `docs/adr/` / `docs/lessons.md`, surfacing compact risk/ADR tags in `repo_map` and `read_symbol`.
 - [ ] **Phase 4 (`v2.5`) — Transactional Multi-Symbol Refactoring & Edit-Verify Loop:** Add hash-verified batch `edit_symbols` with optional `--verify "<cmd>"` and automatic rollback on failure.
