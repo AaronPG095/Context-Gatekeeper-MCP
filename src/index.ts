@@ -21,6 +21,7 @@ export {
   type ToolStatsRow,
 } from './store/telemetry.js';
 export { formatSessionLedger, readSessionLedger, type SessionLedger } from './store/ledger.js';
+export { createBudgetReader, type BudgetReaderOptions, type BudgetSnapshot } from './store/budget.js';
 export {
   ArtifactStore,
   buildSafeFtsQuery,

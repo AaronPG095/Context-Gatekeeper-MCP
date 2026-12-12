@@ -73,7 +73,7 @@ See architecture blueprint: [Next-Era Architecture](architecture/CGK-Blueprint-N
 - [x] **Phase 2 (`v2.3`) — Cross-Repo Workspace Federation & Polyrepo Blast Radius:** Support `.contextplane/workspace.json` to federate sibling repo DBs, resolve cross-repo package/contract edges, and extend `impact` across federated repos.
 - [x] **Phase 3 (`v2.4`) — Temporal Git & Architectural Memory Layer:** Incrementally index git churn, co-change coupling, and links to `CONTEXT.md` / `docs/adr/` / `docs/lessons.md`, surfacing compact risk/ADR tags in `repo_map` and `read_symbol`.
 - [x] **Phase 4 (`v2.5`) — Transactional Multi-Symbol Refactoring & Edit-Verify Loop:** Implemented the hash-verified `edit_symbols` MCP tool and `edit-symbols` CLI, with optional verification and rollback on failure.
-- [ ] **Phase 5 (`v3.0`) — Live Context Budget Controller & TokenHUD Bridge:** Upgrade `contextplane ledger` into a live context budget controller with prompt-cache stability checks and JSON/SSE feed for `TokenHUD`.
+- [x] **Phase 5 (`v3.0`) — Live Context Budget Controller & TokenHUD Bridge:** Added opt-in session token budgets, 80%/100% advisory thresholds, an `AGENTS.md` prompt-input fingerprint stability signal, and a loopback JSON/SSE producer feed while preserving one-shot ledger output.
 
 ---
 
