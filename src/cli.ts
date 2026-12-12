@@ -137,7 +137,7 @@ async function runImpactCli(args: string[], rootDir: string, dbPath?: string): P
   try {
     const store = new SymbolStore(db);
     await indexWorkspace(store, rootDir);
-    const impact = store.getImpact(file, symbol);
+    const impact = store.getImpact(file, symbol, rootDir);
     if (!impact) throw new Error(`Symbol "${symbol}" was not found or is ambiguous in "${file}".`);
     console.log(JSON.stringify(impact, null, 2));
   } finally {

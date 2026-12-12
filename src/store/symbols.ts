@@ -7,6 +7,7 @@ import { buildSafeFtsQuery } from './artifacts.js';
 import { withTransaction } from './db.js';
 import { writeScipSnapshot, type ScipSnapshot } from './scip-snapshot.js';
 import { hybridSearch } from './semantic.js';
+import { federatedImpact } from './federation.js';
 
 const STATIC_BINDING_INDEX_VERSION = 4;
 export const AST_INDEX_VERSION = 7;
@@ -572,7 +573,7 @@ export class SymbolStore {
     return this.readSnapshot(() => this.queryReferences(symbolName, limit, declarationFile));
   }
 
-  getImpact(declarationFile: string, symbol: string): SymbolImpact | undefined {
+  getImpact(declarationFile: string, symbol: string, rootDir?: string): SymbolImpact | undefined {
     return this.readSnapshot(() => {
       const candidates = this.db.prepare(`
         SELECT s.id, s.qualified_name FROM symbols s JOIN files f ON f.id = s.file_id
@@ -583,6 +584,10 @@ export class SymbolStore {
       }>;
       const [target, other] = candidates;
       if (!target || (other && (target.qualified_name !== symbol || other.qualified_name === symbol))) return;
+      if (rootDir) {
+        const impact = federatedImpact(this.db, rootDir, target.id, isTestFile);
+        if (impact) return impact;
+      }
 
       const rows = this.db.prepare(`
         WITH RECURSIVE callers(id, depth) AS (

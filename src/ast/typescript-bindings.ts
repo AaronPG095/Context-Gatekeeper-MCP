@@ -386,7 +386,7 @@ export function extractTypeScriptBindings(root: Node, lines: string[], refs: Sym
   return exports;
 }
 
-interface IndexedModule {
+export interface IndexedModule {
   exports: TypeScriptExports;
   declarations: ReadonlyMap<number, number>;
 }
@@ -418,8 +418,10 @@ export function createRelativeModuleResolver(typedPaths: ReadonlySet<string>, in
   };
 }
 
-export function createTypeScriptResolver(modules: Map<string, IndexedModule>, indexedPaths: ReadonlySet<string>) {
-  const candidates = createRelativeModuleResolver(new Set(modules.keys()), indexedPaths);
+export function createTypeScriptResolver(
+  modules: Map<string, IndexedModule>, indexedPaths: ReadonlySet<string>,
+  candidates = createRelativeModuleResolver(new Set(modules.keys()), indexedPaths),
+) {
   const staticMethods = new Map<number, Map<string, number>>();
   for (const { exports, declarations } of modules.values()) {
     for (const [offset, entries] of exports.staticMethods ?? []) {
