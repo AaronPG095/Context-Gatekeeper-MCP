@@ -27,6 +27,12 @@ function enqueue(work: () => Promise<unknown>, onError: (message: string) => voi
 }
 
 function refresh(path: string, verifyCasing = true): Promise<unknown> {
+  if (path === '.git') {
+    const generation = store.getGeneration();
+    const history = store.historyDelta(rootDir);
+    if (history) store.commitSnapshot(generation, { history });
+    return Promise.resolve();
+  }
   return path && !affectsModuleIndex(path)
     ? indexWatchedPath(store, rootDir, path, parsers, verifyCasing)
     : indexWorkspace(store, rootDir, parsers);
@@ -47,9 +53,13 @@ async function reconcile(path: string, verifyCasing = true): Promise<void> {
 }
 
 const watcher = watch(rootDir, { recursive: true }, (event, file) => {
-  const path = normalizeRelPath(file ?? '');
-  if (path.split('/').some((part) => DEFAULT_IGNORED_DIRS.has(part))) return;
-  if (event === 'change' && path && !affectsModuleIndex(path) && !detectLanguage(path)) return;
+  const changed = normalizeRelPath(file ?? '');
+  // Coalesce ref updates without rescanning sources or reacting to Git objects.
+  const path = /^\.git\/(HEAD$|packed-refs$|refs\/heads\/)/.test(changed) ? '.git' : changed;
+  if (path !== '.git') {
+    if (path.split('/').some((part) => DEFAULT_IGNORED_DIRS.has(part))) return;
+    if (event === 'change' && path && !affectsModuleIndex(path) && !detectLanguage(path)) return;
+  }
   const previous = pending.get(path);
   clearTimeout(previous?.timer);
   const renamed = event === 'rename' || previous?.renamed === true;

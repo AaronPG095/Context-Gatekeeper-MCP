@@ -219,6 +219,7 @@ async function refreshIndex(
       }
 
       files.push({
+        markdown: lang === 'markdown' ? source : undefined,
         relPath,
         lang,
         sha256,
@@ -246,6 +247,7 @@ async function refreshIndex(
     }
   }
   const pruned = store.commitSnapshot(generation, {
+    history: prune && !subtree ? store.historyDelta(rootDir) : undefined,
     files, mtimes, seenPaths: prune ? seenPaths : undefined, subtree,
     scip,
   });

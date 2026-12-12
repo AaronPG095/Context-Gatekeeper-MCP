@@ -110,7 +110,7 @@ export function repoMap(
       };
     }
     const lines = hits.map(
-      (h) => `${h.rel_path}:L${h.start_line} [${h.kind}] ${h.qualified_name} — ${h.signature}`,
+      (h) => `${h.rel_path}:L${h.start_line} [${h.kind}] ${h.qualified_name}${store.memoryTags(h.rel_path, h.qualified_name)} — ${h.signature}`,
     );
     const { content, included } = budgetRows(
       lines, 0, (count) => `... (+${count} more hits; narrow query or path)`,
@@ -153,7 +153,7 @@ export function repoMap(
     const more =
       entry.symbols.length > maxSyms ? `, +${entry.symbols.length - maxSyms} more` : '';
     const symText = syms.length > 0 ? `: ${syms.join(', ')}${more}` : '';
-    return `${entry.rel_path} (${entry.line_count}L)${symText}`;
+    return `${entry.rel_path} (${entry.line_count}L)${store.memoryTags(entry.rel_path)}${symText}`;
   });
 
   const { content, included } = budgetRows(

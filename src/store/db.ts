@@ -182,6 +182,22 @@ CREATE TABLE IF NOT EXISTS meta (
 
 INSERT OR IGNORE INTO meta (key, value) VALUES ('ast_generation', '0');
 
+CREATE TABLE IF NOT EXISTS git_changes (
+  path TEXT NOT NULL,
+  revision TEXT NOT NULL,
+  couple INTEGER NOT NULL,
+  PRIMARY KEY(path, revision)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS git_revision ON git_changes(revision) WHERE couple = 1;
+
+CREATE TABLE IF NOT EXISTS memory_links (
+  target TEXT NOT NULL,
+  document INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  tag TEXT NOT NULL,
+  PRIMARY KEY(target, document, tag)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS memory_document ON memory_links(document);
+
 CREATE TABLE IF NOT EXISTS tool_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tool TEXT NOT NULL,
