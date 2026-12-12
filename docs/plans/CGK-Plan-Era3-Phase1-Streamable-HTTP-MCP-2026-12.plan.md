@@ -1,6 +1,6 @@
 ---
 title: Plan - Feature: Era 3 Phase 1 Streamable HTTP MCP Transport (v2.2)
-status: in-progress
+status: shipped
 agent: Codex
 targetVersion: "2.2"
 ticket: local://CGK:CGK-Plan-Era3-Phase1-Streamable-HTTP-MCP-2026-12
@@ -14,6 +14,7 @@ reviewSession: codex-v2.2-reviewer
 reviewProvenance: session-id
 baseBranch: main
 reviewFingerprint: 01a6a312754fc48c4c4f3596c6a179e64737c9c705485072e7a4223a4dad7d5f
+pr: https://github.com/AaronPG095/ContextPlane/pull/56
 ---
 
 ## Summary
