@@ -53,6 +53,8 @@ Usage:
   contextplane [--root <dir>] [--db <path>] edit-symbols <edits.json> [--verify <command>]
   contextplane stats [--all] [--days <n>] [--rule <name>] [--limit <n>] [--json] [--suggestions] [--prune]
   contextplane [--root <dir>] [--db <path>] ledger [--session <id>] [--all] [--json]
+  contextplane [--root <dir>] [--db <path>] ledger --budget <tokens> [--session <id>] [--all] [--json]
+  contextplane [--root <dir>] [--db <path>] ledger --budget <tokens> --serve <port>
   contextplane [--root <dir>] rule test <rule-or-file> [--input <sample-file>] [--command <command>]
   contextplane hook pre-tool-use            Selective PreToolUse stdin/stdout JSON hook
   contextplane hook test <command...>       Preview the PreToolUse hook decision
@@ -278,15 +280,59 @@ async function runLedgerCli(args: string[], rootDir: string, dbPath?: string): P
   let sessionId: string | undefined;
   let all = false;
   let json = false;
+  let budget: number | undefined;
+  let servePort: number | undefined;
+  const usage = 'Usage: contextplane [--root <dir>] [--db <path>] ledger [--session <id>] [--all] [--json] [--budget <tokens> [--serve <port>]]';
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--json') json = true;
     else if (arg === '--all') all = true;
     else if (arg === '--session' && sessionId === undefined && args[i + 1]?.trim() && !args[i + 1].startsWith('--')) {
       sessionId = args[++i].trim();
+    } else if (arg === '--budget' && budget === undefined && /^\d+$/.test(args[i + 1] ?? '')) {
+      const parsed = Number(args[++i]);
+      if (!Number.isSafeInteger(parsed) || parsed <= 0) throw new Error('--budget must be a positive safe integer.');
+      budget = parsed;
+    } else if (arg === '--serve' && servePort === undefined && /^\d+$/.test(args[i + 1] ?? '')) {
+      const parsed = Number(args[++i]);
+      if (!Number.isSafeInteger(parsed) || parsed > 65535) throw new Error('--serve port must be between 0 and 65535.');
+      servePort = parsed;
     } else {
-      throw new Error('Usage: contextplane [--root <dir>] [--db <path>] ledger [--session <id>] [--all] [--json]');
+      throw new Error(usage);
     }
+  }
+  if (servePort !== undefined && budget === undefined) throw new Error('--serve requires --budget.');
+  if (servePort !== undefined && json) throw new Error('--json cannot be combined with --serve.');
+  if (budget !== undefined) {
+    const options = {
+      rootDir,
+      dbPath,
+      all,
+      sessionId: sessionId ?? (process.env.CONTEXTPLANE_SESSION_ID?.trim() || undefined),
+      budget,
+    };
+    const { createBudgetReader } = await import('./store/budget.js');
+    if (servePort !== undefined) {
+      const { startLedgerFeed } = await import('./ledger-feed.js');
+      const instance = await startLedgerFeed({ ...options, port: servePort });
+      const shutdown = () => {
+        void instance.close().catch((error: unknown) => {
+          console.error(error instanceof Error ? error.message : String(error));
+          process.exitCode = 1;
+        });
+      };
+      process.once('SIGINT', shutdown);
+      process.once('SIGTERM', shutdown);
+      console.error(`ContextPlane ledger feed listening on ${instance.url}`);
+      return;
+    }
+    const snapshot = createBudgetReader(options)();
+    console.log(json ? JSON.stringify(snapshot, null, 2) : [
+      `Session ${snapshot.sessionId ?? '—'}: ${snapshot.estimatedReturnedTokens} / ${snapshot.limit} estimated returned tokens`,
+      `Remaining: ${snapshot.remaining}; status: ${snapshot.advisoryAction}`,
+      `Prompt input fingerprint: ${snapshot.promptCacheFingerprint} (${snapshot.promptCacheStable ? 'stable' : 'changed'})`,
+    ].join('\n'));
+    return;
   }
   const [{ telemetryDbPaths }, { formatSessionLedger, readSessionLedger }] =
     await Promise.all([import('./store/telemetry-query.js'), import('./store/ledger.js')]);

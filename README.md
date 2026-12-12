@@ -3,7 +3,7 @@
 A local-first **MCP server + CLI proxy** for coding agents (**Claude Code**, **OpenAI Codex**, **Google Antigravity / Gemini**, and **Cursor**) that cuts token burn by **89–97%** on verbose tool outputs and multi-file code exploration—without sacrificing accuracy.
 
 - **Zero native build dependencies on Windows:** Use the latest Node.js 22 release with built-in SQLite FTS5 support. Source indexing uses `web-tree-sitter` (WASM).
-- **v2.5.0:** Transactional multi-symbol edits with hash validation, optional command verification, and rollback attempts on failure.
+- **v3.0.0:** Live session context budgets and a loopback JSON/SSE feed for TokenHUD, with a prompt-cache input stability signal.
 - The eight-tool `tools/list` payload stays under **900 `o200k_base` tokens**.
 
 ---
@@ -171,6 +171,21 @@ Set `CONTEXTPLANE_SEMANTIC=1` in the stdio server or shared daemon environment t
 `contextplane ledger` shows the latest recorded session for the selected repository as compact Markdown. Use `--session <id>` to select a session, `--all` to include caches from other repositories, or `--json` for the versioned export. Both formats show session, tool, and compressor-rule totals, estimated token savings (UTF-16 characters divided by four), and retained artifacts touched by those tools. Use the export alongside TokenHUD measurements to compare ContextPlane's estimated savings with observed usage.
 
 Each MCP connection gets a session ID. Set `CONTEXTPLANE_SESSION_ID` in a stdio server, CLI `run` or `fetch`, and the ledger reader to correlate multiple processes under a known ID. Shared-daemon connections each get a generated ID. For a known session spanning workspaces, run `contextplane ledger --session <id> --all --json`.
+
+#### Live budget snapshot
+
+Pass a positive safe-integer token limit to compare the selected session's estimated returned tokens with an allowance. Without `--budget`, the existing one-shot Markdown and `--json` ledger output is unchanged.
+
+```powershell
+contextplane ledger --budget 32000 --json
+contextplane ledger --budget 32000 --serve 0
+```
+
+Use `--json` for a versioned JSON budget snapshot with `schemaVersion: 1`: `sessionId`, `estimatedReturnedTokens`, `limit`, `remaining` (never below zero), `threshold` (`null`, `80`, or `100` for the highest crossed percentage), `advisoryAction` (`continue`, `approaching_limit`, or `limit_reached`), `promptCacheFingerprint`, and `promptCacheStable`. Without `--json`, the one-shot budget command prints readable text. `estimatedReturnedTokens` is the current ledger total for returned session output, estimated from telemetry's UTF-16 character counts divided by four; it does not count the full model prompt or report observed context load. Thresholds are advisory: `approaching_limit` starts at 80%, and `limit_reached` starts at 100%.
+
+The cache signal is deliberately narrow: ContextPlane SHA-256 fingerprints the selected workspace's regular `AGENTS.md` contents (or a fixed sentinel for a missing, non-regular, or symlink path) and reports whether that fingerprint matches its first snapshot. It does not expose the path, contents, or timestamps. It is not a provider prompt-cache key and does not measure cache hits. `false` means the current fingerprint differs from the first snapshot; `true` means it matches that snapshot, including if a change was later reverted. A one-shot call has no earlier snapshot to compare, so its stability flag only reflects that initial read.
+
+`--serve <port>` serves the same versioned snapshot at `GET /budget` and as `event: budget` messages at `GET /events`. SSE sends an initial snapshot and later snapshots when ledger data changes. One shared poller checks once per second only while SSE clients are connected; slow clients are disconnected. Use port `0` to choose an available port; the actual loopback URL is printed to stderr. For example, with the server running at the printed port, a TokenHUD producer can read the JSON snapshot with `GET http://127.0.0.1:<port>/budget` or subscribe to `GET http://127.0.0.1:<port>/events`; parse each SSE `data:` value as the same snapshot object. The service binds only to `127.0.0.1`, rejects requests with an `Origin` header, sends no CORS headers, and accepts only GET requests to those two paths. The feed includes aggregate estimates, a session ID, and the workspace-file fingerprint, but not source text or workspace paths. Keep the port local to trusted desktop software.
 
 ### Command capture limits
 
