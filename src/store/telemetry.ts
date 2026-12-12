@@ -14,6 +14,7 @@ export type ToolName =
   | 'symbol_outline'
   | 'read_symbol'
   | 'edit_symbol'
+  | 'edit_symbols'
   | 'find_references';
 
 export interface RecordToolEventInput {

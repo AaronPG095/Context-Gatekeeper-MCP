@@ -16,12 +16,13 @@ import type { ArtifactStore } from './store/artifacts.js';
 import { newSessionId } from './store/ledger.js';
 import type { SymbolStore } from './store/symbols.js';
 import type { RecordToolEventInput, TelemetryStore } from './store/telemetry.js';
-import { editSymbol } from './tools/edit-symbol.js';
+import { editSymbol, editSymbols } from './tools/edit-symbol.js';
 import { findReferences } from './tools/find-references.js';
 import { readSymbolsWithRefresh } from './tools/read-symbol.js';
 import { repoMap } from './tools/repo-map.js';
 import { measuredFetchChunk, measuredRunCompact, recordToolEvent } from './tools/measured-artifacts.js';
 import { symbolOutline } from './tools/symbol-outline.js';
+import { runVerifier } from './tools/verify-command.js';
 import { createWorkspaceSessions, type WorkspaceOptions, type WorkspaceSession } from './workspace-session.js';
 
 export interface GatekeeperServerOptions extends WorkspaceOptions {
@@ -40,8 +41,6 @@ export interface GatekeeperServerInstance {
 
 const readOnlyAnnotations = {
   readOnlyHint: true,
-  destructiveHint: false,
-  idempotentHint: true,
   openWorldHint: false,
 } satisfies ToolAnnotations;
 
@@ -132,6 +131,7 @@ export function createGatekeeperServer(
 
 // Keep safe-integer validation without repeating JavaScript's limit in each schema.
 const toolInteger = (minimum: number) => z.number().int().min(minimum).meta({ maximum: undefined });
+const mcpInput = <T extends z.ZodRawShape>(shape: T) => z.object(shape).meta({ $schema: undefined });
 
 function registerSession({
   listArtifactIds, readArtifact, rememberArtifact, getWorkspace, getArtifactWorkspace, track,
@@ -173,13 +173,13 @@ function registerSession({
         idempotentHint: false,
         openWorldHint: true,
       },
-      inputSchema: {
+      inputSchema: mcpInput({
         command: z.string(),
         cwd: z.string().optional(),
         timeout_ms: toolInteger(1).optional(),
         delta: z.boolean().optional(),
         query: z.string().optional(),
-      },
+      }),
     },
     ({ command, cwd, timeout_ms, delta, query }, extra) => track(async () => {
       const ws = getWorkspace(cwd);
@@ -206,14 +206,14 @@ function registerSession({
     {
       description: 'Fetch artifact lines by query or range.',
       annotations: readOnlyAnnotations,
-      inputSchema: {
+      inputSchema: mcpInput({
         artifact_id: z.string(),
         query: z.string().optional(),
         line_range: z.string().optional(),
         context_lines: toolInteger(0).optional(),
         max_lines: toolInteger(1).optional(),
         cursor: z.string().optional(),
-      },
+      }),
     },
     ({ artifact_id, query, line_range, context_lines, max_lines, cursor }) => {
       const ws = getArtifactWorkspace(artifact_id);
@@ -236,14 +236,14 @@ function registerSession({
     {
       description: 'Rank or search files and symbols.',
       annotations: readOnlyAnnotations,
-      inputSchema: {
+      inputSchema: mcpInput({
         path: z.string().optional(),
         depth: toolInteger(0).optional(),
         limit: toolInteger(1).optional(),
         query: z.string().optional(),
         root: z.string().optional(),
         focus_files: z.array(z.string()).optional(),
-      },
+      }),
     },
     ({ path, depth, limit, query, root, focus_files }, extra) => track(async () => {
       const started = Date.now();
@@ -268,12 +268,12 @@ function registerSession({
     {
       description: 'List file symbols and signatures.',
       annotations: readOnlyAnnotations,
-      inputSchema: {
+      inputSchema: mcpInput({
         file: z.string(),
         root: z.string().optional(),
         limit: toolInteger(1).optional(),
         query: z.string().optional(),
-      },
+      }),
     },
     ({ file, root, limit, query }) => track(async () => {
       const started = Date.now();
@@ -296,14 +296,14 @@ function registerSession({
     {
       description: 'Read symbol bodies and hashes.',
       annotations: readOnlyAnnotations,
-      inputSchema: {
+      inputSchema: mcpInput({
         file: z.string(),
         symbol: z.string().optional(),
         symbols: z.array(z.string()).min(1).optional(),
         include_deps: z.boolean().optional(),
         cursor: z.string().optional(),
         root: z.string().optional(),
-      },
+      }),
     },
     ({ file, symbol, symbols, include_deps, cursor, root }) => track(async () => {
       const started = Date.now();
@@ -344,13 +344,13 @@ function registerSession({
         idempotentHint: false,
         openWorldHint: false,
       },
-      inputSchema: {
+      inputSchema: mcpInput({
         file: z.string(),
         symbol: z.string(),
         expected_hash: z.string(),
         replacement: z.string(),
         root: z.string().optional(),
-      },
+      }),
     },
     ({ file, symbol, expected_hash, replacement, root }) => track(async () => {
       const started = Date.now();
@@ -371,17 +371,59 @@ function registerSession({
     }),
   );
 
+  if (!readOnly) server.registerTool(
+    'edit_symbols',
+    {
+      description: 'Replace AST declarations using read_symbol hashes; optionally verify and roll back on failure.',
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: true,
+      },
+      inputSchema: mcpInput({
+        edits: z.array(z.object({
+          file: z.string(),
+          symbol: z.string(),
+          expected_hash: z.string(),
+          replacement: z.string(),
+        })).min(1),
+        verify_command: z.string().optional(),
+        root: z.string().optional(),
+      }),
+    },
+    ({ edits, verify_command, root }) => track(async () => {
+      const started = Date.now();
+      const ws = getWorkspace(root);
+      await ws.index.ensureIndexed();
+      await editSymbols(ws.symbolStore, edits.map(({ expected_hash, ...edit }) => ({
+        ...edit, rootDir: ws.rootDir, expectedHash: expected_hash,
+      })), verify_command === undefined
+        ? undefined
+        : () => runVerifier(verify_command, ws.rootDir));
+      const text = `Edited ${edits.length} symbol${edits.length === 1 ? '' : 's'}${verify_command ? ' and verified' : ''}.`;
+      safeRecord(ws.telemetryStore, {
+        tool: 'edit_symbols',
+        target: edits.map(({ file, symbol }) => `${file}#${symbol}`).join(','),
+        baselineChars: text.length,
+        returnedChars: text.length,
+        durationMs: Date.now() - started,
+      });
+      return { content: [{ type: 'text', text }] };
+    }),
+  );
+
   server.registerTool(
     'find_references',
     {
       description: 'Find call and type references, optionally scoped by declaration file.',
       annotations: readOnlyAnnotations,
-      inputSchema: {
+      inputSchema: mcpInput({
         symbol: z.string(),
         file: z.string().optional(),
         limit: toolInteger(1).optional(),
         root: z.string().optional(),
-      },
+      }),
     },
     ({ symbol, file, limit, root }) => track(async () => {
       const started = Date.now();
