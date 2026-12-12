@@ -114,6 +114,32 @@ Pass the declaration's repository-relative path and symbol name. Use the qualifi
 
 The graph uses statically resolved calls in TypeScript, JavaScript, Python, Go, Rust, and C#. Dynamic dispatch and unresolved calls can leave gaps. Test files are recognized by conventional locations such as `tests/` or `__tests__/` and names such as `*.test.ts`, `*.spec.js`, `test_*.py`, and `*_test.go`.
 
+#### Cross-repo impact
+
+Run `contextplane --root ../app index` in advance for each sibling. In the repository
+that owns the declaration, create `.contextplane/workspace.json` with sibling paths
+relative to the repository root.
+
+```json
+{
+  "repos": [
+    { "root": ".", "package": "@example/lib", "entry": "src/index.ts" },
+    "../app"
+  ]
+}
+```
+
+The current repo is included automatically. Package names default to `package.json`
+names. For JS/TS imports, the resolver tries the configured entry or the first
+available `source`, `module`, or `main` field, then `src/index` and `index`.
+Package subpaths are looked up at the repo root and under `src/`. Use an explicit
+entry for packages with custom exports. Duplicate package names are ambiguous.
+
+Run the same `impact` command to see sibling paths such as `../app/src/main.ts`.
+The two-hop limit applies across all repos together. Sibling indexes are read
+from the default cache without reindexing. Missing or incompatible indexes are
+skipped. Rerun `index` in changed siblings to refresh stale results.
+
 ### Compiler-backed indexing
 
 ```bash
