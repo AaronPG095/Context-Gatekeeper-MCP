@@ -1,6 +1,6 @@
 ---
 title: Plan - Feature: Era 3 Phase 2 Cross-Repo Workspace Federation (v2.3)
-status: in-progress
+status: shipped
 agent: Codex
 targetVersion: "2.3"
 ticket: local://CGK:CGK-Plan-Era3-Phase2-Cross-Repo-Federation-2026-12
@@ -14,6 +14,7 @@ reviewSession: codex-v2.3-reviewer
 reviewProvenance: session-id
 baseBranch: main
 reviewFingerprint: e43fb16080fcc54e0a716bcf8f0c24e96dc3d510db6c92ccecab9dca7b330541
+pr: https://github.com/AaronPG095/ContextPlane/pull/57
 ---
 
 ## Summary
