@@ -42,6 +42,7 @@ function printHelp(): void {
 
 Usage:
   contextplane [--root <dir>] [--db <path>] [--watch]  Start MCP stdio server
+  contextplane serve --http [--port <p>] [--host <h>] [--token <t>]  Serve /mcp on 127.0.0.1:3000
   contextplane daemon [--root <dir>] [--db <path>] [--watch]  Start the shared query daemon
   contextplane --daemon [--root <dir>] [--db <path>]  Relay MCP stdio to the daemon
   contextplane proxy [--shrink-schemas] -- <cmd> [args...]  Wrap an upstream MCP stdio server
@@ -420,6 +421,32 @@ async function main(): Promise<void> {
     }
     const { runMcpProxy } = await import('./proxy/mcp-proxy.js');
     await runMcpProxy({ command, args, shrinkSchemas, rootDir, dbPath });
+    return;
+  }
+
+  if (sub === 'serve' && rest[1] === '--http') {
+    const { parseArgs } = await import('node:util');
+    const { values } = parseArgs({
+      args: rest.slice(2),
+      options: { host: { type: 'string' }, port: { type: 'string' }, token: { type: 'string' } },
+    });
+    if (values.port !== undefined && (!/^\d+$/.test(values.port) || Number(values.port) > 65535)) {
+      throw new Error('Expected --port between 0 and 65535');
+    }
+    if (values.host !== undefined && !values.host.trim()) throw new Error('Empty --host');
+    const { startHttpServer } = await import('./http/server.js');
+    const instance = await startHttpServer({
+      rootDir, dbPath, watch, ...values, port: values.port === undefined ? undefined : Number(values.port),
+    });
+    const shutdown = () => {
+      void instance.close().catch((error: unknown) => {
+        console.error(String(error));
+        process.exitCode = 1;
+      });
+    };
+    process.once('SIGINT', shutdown);
+    process.once('SIGTERM', shutdown);
+    console.error(`ContextPlane HTTP listening on ${instance.url}`);
     return;
   }
 

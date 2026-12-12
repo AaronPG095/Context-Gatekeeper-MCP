@@ -58,6 +58,12 @@ Run `node scripts/smoke-tarball.mjs` after building to pack and install the npm 
 
 CI checks the build on Linux and Windows with Node 22.5.0 and current Node 22. Tests, benchmarks, and the tarball smoke test use current Node 22 on both platforms because Node 22.5.0 lacks FTS5 and falls below Vitest's supported range.
 
+### Streamable HTTP
+
+Run `contextplane serve --http` for `http://127.0.0.1:3000/mcp`. Use `--port` and `--host` to change the listener. Put workspace options before `--http`, for example `contextplane serve --root ./project --http --port 8080`.
+
+Set `CONTEXTPLANE_HTTP_TOKEN` or pass `--token <value>` (takes precedence) to require `Authorization: Bearer <value>` on every request. Prefer the environment variable to keep secrets out of process listings. Clients can run commands and edit files. Keep the listener on loopback or use authentication and a trusted TLS proxy for remote access. Stop with Ctrl+C.
+
 ### Watch mode and shared MCP queries
 
 Use `contextplane --watch --root <workspace>` or set `CONTEXTPLANE_WATCH=1` to update the file-backed AST index as files change. ContextPlane builds the initial snapshot and refreshes changed paths in a background worker.
